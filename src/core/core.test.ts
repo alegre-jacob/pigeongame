@@ -73,3 +73,28 @@ describe('rank', () => {
     expect(topLabel(100)).toBe('Top 1%');
   });
 });
+
+import { overallPercentile, overallCurve, betterThanLabel } from './rank';
+describe('overall distribution', () => {
+  it('is symmetric with median 50', () => {
+    expect(overallPercentile(50)).toBeCloseTo(50, 5);
+    expect(overallPercentile(0)).toBe(0);
+    expect(overallPercentile(100)).toBe(100);
+    expect(overallPercentile(70) + overallPercentile(30)).toBeCloseTo(100, 5);
+  });
+  it('is tighter than a single game (averaging 3 games)', () => {
+    expect(overallPercentile(80)).toBeGreaterThan(80);
+    expect(overallPercentile(80)).toBeCloseTo(96.4, 1);
+  });
+  it('curve peaks in the middle and integrates to ~1', () => {
+    const c = overallCurve();
+    const peak = c.reduce((a, b) => (b.y > a.y ? b : a));
+    expect(peak.x).toBe(50);
+    const area = c.reduce((s, p) => s + p.y, 0) * (3 / 100); // dx in Irwin–Hall units
+    expect(area).toBeCloseTo(1, 1);
+  });
+  it('labels', () => {
+    expect(betterThanLabel(56.4)).toBe("Better than 56% of today's players");
+    expect(betterThanLabel(100)).toBe("Better than 99% of today's players");
+  });
+});

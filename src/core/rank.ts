@@ -73,3 +73,42 @@ export function priorHistogram(prior: { mean: number; sd: number }, buckets = 20
   }
   return { min, max, counts };
 }
+
+/**
+ * Overall-score distribution. The Pigeon Score is the mean of k per-game percentiles.
+ * If every game is ranked fairly, each percentile is ~Uniform(0,100), so the sum of k
+ * of them (scaled to [0,k]) follows the Irwin–Hall distribution. This gives the
+ * "everyone else" curve for the overall score before we have real players.
+ */
+function irwinHall(x: number, k: number, cdf: boolean): number {
+  if (x <= 0) return 0;
+  if (x >= k) return cdf ? 1 : 0;
+  let fact = 1;
+  for (let i = 2; i <= k - (cdf ? 0 : 1); i++) fact *= i;
+  let s = 0;
+  let binom = 1; // C(k, j)
+  for (let j = 0; j <= Math.floor(x); j++) {
+    if (j > 0) binom = (binom * (k - j + 1)) / j;
+    s += (j % 2 ? -1 : 1) * binom * Math.pow(x - j, cdf ? k : k - 1);
+  }
+  return s / fact;
+}
+
+/** Percent of players (0–100) an overall Pigeon Score beats, from the expected curve. */
+export function overallPercentile(score: number, games = 3): number {
+  return irwinHall((score / 100) * games, games, true) * 100;
+}
+
+/** Density curve for the overall Pigeon Score, sampled at `points` x-values over 0–100. */
+export function overallCurve(games = 3, points = 101): { x: number; y: number }[] {
+  return Array.from({ length: points }, (_, i) => {
+    const x = (i / (points - 1)) * 100;
+    return { x, y: irwinHall((x / 100) * games, games, false) };
+  });
+}
+
+/** "Better than 56% of today's players" copy, safe at the extremes. */
+export function betterThanLabel(percentile: number): string {
+  const p = Math.max(0, Math.min(99, Math.round(percentile)));
+  return `Better than ${p}% of today's players`;
+}
