@@ -2,7 +2,7 @@
 import { roundRect, theme } from '../../core/theme';
 import { mulberry32 } from '../../core/seed';
 import type { EndConfig, Vec, Wind } from './sim';
-import { AIM_SECS, ARROWS_PER_END, ENDS, reticleSpan, windGlyph } from './sim';
+import { AIM_SECS, ARROWS_PER_END, ENDS, reticleSpan, ringRadius, windGlyph } from './sim';
 
 const C = theme.color;
 const FONT = theme.font.display;
@@ -61,7 +61,7 @@ export interface View {
   phaseT: number;
   /** 0..1 auto-draw progress. */
   draw: number;
-  /** Full draw reached: reticle + red timer visible. */
+  /** Red timer ring visible (RING_DELAY after full draw). */
   full: boolean;
   /** 0..1 of the aim timer elapsed. */
   aimElapsed: number;
@@ -475,11 +475,16 @@ function drawBow(g: G, v: View, L: Layout, showArrow: boolean) {
   }
 }
 
-/** Large faint red circle around the target face (1.3x radius, clamped on-screen) with a thick draining arc (clockwise from 12 o'clock). */
+/** Timer ring geometry: centred on the (lagged) reticle, small, clamped on-screen. */
+export function timerCircle(aim: Vec, L: Layout, w: number, h: number) {
+  const x = L.cx + aim.x * L.R;
+  const y = L.cy - aim.y * L.R;
+  return { x, y, r: Math.max(10, Math.min(ringRadius(L.R), x - 6, w - x - 6, y - 6, h - y - 6)) };
+}
+
+/** Tight red ring hugging the (lagged) reticle, clamped on-screen, with a thick draining arc (clockwise from 12 o'clock). */
 function drawTimer(g: G, v: View, L: Layout) {
-  const x = L.cx;
-  const y = L.cy;
-  const rr = Math.max(10, Math.min(L.R * 1.3, x - 8, v.w - x - 8, y - 8, v.h - y - 8));
+  const { x, y, r: rr } = timerCircle(v.aim, L, v.w, v.h);
   const el = v.aimElapsed;
   const left = (1 - el) * AIM_SECS;
   const pulse = left < 1 ? 0.5 + 0.5 * Math.sin(v.t * 16) : 0;
@@ -555,7 +560,7 @@ function drawMeter(g: G, v: View) {
     ink(g, 2.5);
     g.stroke();
   }
-  const label = v.full ? `${((1 - v.aimElapsed) * AIM_SECS).toFixed(1)}s` : 'DRAWING...';
+  const label = v.full ? `${((1 - v.aimElapsed) * AIM_SECS).toFixed(1)}s` : v.draw >= 1 ? 'FULL DRAW' : 'DRAWING...';
   text(g, label, v.w / 2, y - 12, 13, v.full && v.aimElapsed > 0.7 ? C.danger : C.ink);
 }
 

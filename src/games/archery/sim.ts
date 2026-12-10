@@ -15,7 +15,11 @@ export const MAX_SCORE = ENDS * ARROWS_PER_END * 10;
 // ---- hold-to-draw timing (seconds held) -----------------------------------------
 /** Time to auto-draw to full. Releasing earlier cancels (no arrow spent). */
 export const DRAW_SECS = 1.0;
-/** Time at full draw before the arrow auto-fires. */
+/** Delay after full draw before the red timer ring appears (and the aim timer + sway ramp start). */
+export const RING_DELAY = 0.5;
+/** Seconds held when the ring appears. */
+export const RING_AT = DRAW_SECS + RING_DELAY;
+/** Ring appears this long after full draw; time from ring appearing to auto-fire. */
 export const AIM_SECS = 3.5;
 /** Reticle px moved per finger/mouse px. */
 export const AIM_GAIN = 1.0;
@@ -149,7 +153,7 @@ export type HoldState = 'drawing' | 'aiming' | 'timeout';
 /** Where in the hold sequence we are, given seconds held. */
 export function holdState(held: number): HoldState {
   if (held < DRAW_SECS) return 'drawing';
-  if (held < DRAW_SECS + AIM_SECS) return 'aiming';
+  if (held < RING_AT + AIM_SECS) return 'aiming';
   return 'timeout';
 }
 /** 0..1 draw animation progress. */
@@ -158,7 +162,15 @@ export function drawFrac(held: number): number {
 }
 /** 0..1 fraction of the aim timer elapsed (0 at full draw, 1 at auto-fire). */
 export function aimElapsed(held: number): number {
-  return Math.max(0, Math.min(1, (held - DRAW_SECS) / AIM_SECS));
+  return Math.max(0, Math.min(1, (held - RING_AT) / AIM_SECS));
+}
+/** Red timer ring is shown from RING_AT until auto-fire. */
+export function ringVisible(held: number): boolean {
+  return held >= RING_AT;
+}
+/** Timer ring radius (px): 2.75x the reticle half-span (~30-40px on phones), capped at 45. */
+export function ringRadius(R: number): number {
+  return Math.min(45, (reticleSpan(R) / 2) * 2.75);
 }
 /** What releasing at this moment does. */
 export function releaseOutcome(held: number): 'cancel' | 'fire' {

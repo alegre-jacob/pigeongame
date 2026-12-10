@@ -7,6 +7,10 @@ import {
   START_MAX,
   START_MIN,
   aimElapsed,
+  RING_AT,
+  RING_DELAY,
+  ringRadius,
+  ringVisible,
   aimTarget,
   reticleAlpha,
   reticleSpan,
@@ -24,7 +28,7 @@ import {
   windOffset,
 } from './sim';
 import type { SpringState, Vec } from './sim';
-import { layout } from './render';
+import { layout, timerCircle } from './render';
 
 describe('conditions', () => {
   it('same seed gives the same distances, per-arrow winds, sway and start offsets', () => {
@@ -84,11 +88,11 @@ describe('hold timing', () => {
     expect(holdState(0)).toBe('drawing');
     expect(holdState(DRAW_SECS - 0.01)).toBe('drawing');
     expect(holdState(DRAW_SECS)).toBe('aiming');
-    expect(holdState(DRAW_SECS + AIM_SECS - 0.01)).toBe('aiming');
-    expect(holdState(DRAW_SECS + AIM_SECS)).toBe('timeout');
+    expect(holdState(RING_AT + AIM_SECS - 0.01)).toBe('aiming');
+    expect(holdState(RING_AT + AIM_SECS)).toBe('timeout');
     expect(drawFrac(DRAW_SECS / 2)).toBeCloseTo(0.5, 6);
-    expect(aimElapsed(DRAW_SECS)).toBe(0);
-    expect(aimElapsed(DRAW_SECS + AIM_SECS / 2)).toBeCloseTo(0.5, 6);
+    expect(aimElapsed(RING_AT)).toBe(0);
+    expect(aimElapsed(RING_AT + AIM_SECS / 2)).toBeCloseTo(0.5, 6);
     expect(aimElapsed(99)).toBe(1);
   });
   it('simulated frame loop: auto-fires exactly when the timer reaches 0', () => {
@@ -98,8 +102,32 @@ describe('hold timing', () => {
       held += 1 / 60;
       if (holdState(held) === 'timeout') fired = held;
     }
-    expect(fired).toBeGreaterThanOrEqual(DRAW_SECS + AIM_SECS);
-    expect(fired).toBeLessThan(DRAW_SECS + AIM_SECS + 0.05);
+    expect(fired).toBeGreaterThanOrEqual(DRAW_SECS + RING_DELAY + AIM_SECS);
+    expect(fired).toBeLessThan(DRAW_SECS + RING_DELAY + AIM_SECS + 0.05);
+  });
+  it('the red ring is not shown before draw + RING_DELAY', () => {
+    expect(RING_AT).toBeCloseTo(DRAW_SECS + RING_DELAY, 10);
+    expect(ringVisible(0)).toBe(false);
+    expect(ringVisible(DRAW_SECS + 0.01)).toBe(false);
+    expect(ringVisible(RING_AT - 0.01)).toBe(false);
+    expect(ringVisible(RING_AT)).toBe(true);
+  });
+  it('ring radius hugs the reticle: 30-40px on phones, capped at 45, always > the crosshair half-span', () => {
+    expect(ringRadius(115)).toBeGreaterThanOrEqual(28);
+    expect(ringRadius(115)).toBeLessThanOrEqual(40);
+    expect(ringRadius(500)).toBeLessThanOrEqual(45);
+    for (const R of [26, 61, 115, 200, 500]) expect(ringRadius(R)).toBeGreaterThan(reticleSpan(R) / 2);
+  });
+  it('the ring is centred on the lagged reticle position', () => {
+    const L = layout(390, 700, 30);
+    const aim = { x: 0.4, y: -0.3 };
+    const c = timerCircle(aim, L, 390, 700);
+    expect(c.x).toBeCloseTo(L.cx + 0.4 * L.R, 8);
+    expect(c.y).toBeCloseTo(L.cy + 0.3 * L.R, 8);
+    expect(c.r).toBeLessThanOrEqual(45);
+    // clamped on-screen near an edge
+    const edge = timerCircle({ x: -1.4, y: 0 }, L, 390, 700);
+    expect(edge.x - edge.r).toBeGreaterThanOrEqual(5.99);
   });
   it('releasing before full draw cancels; after full draw fires', () => {
     expect(releaseOutcome(0)).toBe('cancel');
@@ -230,9 +258,9 @@ describe('tuning (Monte Carlo incl. start offset, spring lag, sway, per-shot win
       const target = { x: goal.x + gauss() * sd, y: goal.y + gauss() * sd };
       const settle = 0.6 + rng() * 0.9;
       let s: SpringState = { x: sw.start.x, y: sw.start.y, vx: 0, vy: 0 };
-      const steps = Math.round((DRAW_SECS + settle) * 60); // spring tracks from the moment of press
+      const steps = Math.round((RING_AT + settle) * 60); // spring tracks from the moment of press
       for (let k = 0; k < steps; k++) s = springStep(s, target, 1 / 60);
-      const held = DRAW_SECS + settle;
+      const held = RING_AT + settle;
       const sway = swayOffset(sw, held, aimElapsed(held));
       sum += scoreShot(impactPoint({ x: s.x + sway.x, y: s.y + sway.y }, e.distance, wind)).ring;
     }
