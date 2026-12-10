@@ -31,7 +31,7 @@ function smooth(v: number[], passes = 2): number[] {
 }
 
 /** Catmull-Rom spline through points, as cubic Bézier segments. */
-function spline(pts: { x: number; y: number }[]): string {
+export function spline(pts: { x: number; y: number }[]): string {
   if (pts.length < 2) return '';
   let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -105,4 +105,83 @@ export function yAt(g: CurveGeom, x: number): number {
     }
   }
   return s[s.length - 1].y;
+}
+
+// ---------- raw-score axis ----------
+
+export interface Tick {
+  value: number;
+  x: number;
+  label: string;
+}
+
+const STEP_MULTS = [1, 1.5, 2, 2.5, 3, 4, 5];
+
+/** "Nice" tick values inside [min, max]: prefers 5 ticks, accepts 4–6. Never below 0. */
+export function niceTickValues(min: number, max: number, target = 5): number[] {
+  const lo = Math.max(0, min);
+  const hi = max;
+  if (!(hi > lo)) return [lo];
+  const roughExp = Math.floor(Math.log10((hi - lo) / target));
+  let best: number[] = [];
+  let bestScore = Infinity;
+  for (let e = roughExp - 1; e <= roughExp + 1; e++) {
+    for (const m of STEP_MULTS) {
+      const step = m * Math.pow(10, e);
+      const vals: number[] = [];
+      for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) vals.push(+v.toFixed(6));
+      if (vals.length < 2) continue;
+      // Prefer 4–6 ticks, then closest to target, then integer-friendly multipliers.
+      const score = (vals.length >= 4 && vals.length <= 6 ? 0 : 10) + Math.abs(vals.length - target) + (Number.isInteger(m) ? 0 : 0.5);
+      if (score < bestScore) {
+        bestScore = score;
+        best = vals;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * x for a raw value on a curve built by buildCurve from `buckets` histogram buckets over [min, max].
+ * Bucket i's centre sits at padded vertex i+1; lower-is-better curves are mirrored so better is right.
+ */
+export function valueToX(
+  v: number,
+  hist: { min: number; max: number; buckets: number },
+  higherIsBetter: boolean,
+  box: { left: number; right: number },
+): number {
+  const nb = Math.max(1, hist.buckets);
+  const w = (hist.max - hist.min) / nb || 1;
+  const f = (v - hist.min) / w + 0.5; // padded index, ascending
+  const idx = higherIsBetter ? f : nb + 1 - f;
+  return box.left + (idx / (nb + 1)) * (box.right - box.left);
+}
+
+/** Compact number for tick labels: 12000 → "12k". */
+export function compactNumber(n: number): string {
+  const a = Math.abs(n);
+  if (a >= 1e6) return `${+(n / 1e6).toFixed(1)}M`;
+  if (a >= 1e4 || (a >= 1000 && n % 1000 === 0)) return `${+(n / 1000).toFixed(1)}k`;
+  return `${+n.toFixed(1)}`;
+}
+
+export function rawAxisTicks(
+  hist: { min: number; max: number; counts: number[] },
+  higherIsBetter: boolean,
+  box: { left: number; right: number },
+): Tick[] {
+  const buckets = hist.counts.length || 1;
+  return niceTickValues(hist.min, hist.max)
+    .map((value) => ({ value, x: valueToX(value, { ...hist, buckets }, higherIsBetter, box), label: compactNumber(value) }))
+    .sort((a, b) => a.x - b.x);
+}
+
+// ---------- flight log ----------
+
+/** Pixel offset from the top of a plot of height `h` for percentile p (0 bottom, 100 top). */
+export function flightY(p: number, h: number): number {
+  const c = Math.max(0, Math.min(100, Number.isFinite(p) ? p : 0));
+  return (1 - c / 100) * h;
 }

@@ -1,7 +1,7 @@
 import { useId, useMemo } from 'react';
 import type { Histogram } from '../../services/storage';
 import { useTween } from '../hooks';
-import { buildCurve, xAtPercentile, yAt } from './curve';
+import { buildCurve, rawAxisTicks, xAtPercentile, yAt } from './curve';
 
 interface Props {
   histogram: Histogram;
@@ -11,10 +11,12 @@ interface Props {
   animate?: boolean;
   delay?: number;
   color?: string;
+  /** Unit word for the raw axis, e.g. "strokes". */
+  unit?: string;
 }
 
 const W = 320;
-const H = 158;
+const H = 180;
 const BOX = { left: 14, right: W - 14, top: 44, base: 128 };
 
 /**
@@ -22,10 +24,11 @@ const BOX = { left: 14, right: W - 14, top: 44, base: 128 };
  * The region the player beat is shaded; a "You" marker slides into place.
  * The marker sits where the shaded area equals the percentile, so picture and number always agree.
  */
-export function BellCurve({ histogram, percentile, higherIsBetter, animate = true, delay = 250, color = 'var(--teal)' }: Props) {
+export function BellCurve({ histogram, percentile, higherIsBetter, animate = true, delay = 250, color = 'var(--teal)', unit }: Props) {
   const clipId = useId().replace(/:/g, '');
   const geom = useMemo(() => buildCurve(histogram.counts, higherIsBetter, BOX), [histogram, higherIsBetter]);
   const target = useMemo(() => xAtPercentile(geom, BOX.base, percentile), [geom, percentile]);
+  const ticks = useMemo(() => rawAxisTicks(histogram, higherIsBetter, BOX), [histogram, higherIsBetter]);
   const t = useTween(animate, 1300, delay);
   const x = BOX.left + (target - BOX.left) * t;
   const y = yAt(geom, x);
@@ -56,9 +59,23 @@ export function BellCurve({ histogram, percentile, higherIsBetter, animate = tru
           </text>
         </g>
       </g>
+      {/* raw-score axis (reversed for lower-is-better games so better stays right) */}
+      {ticks.map((tk) => (
+        <g key={tk.value}>
+          <line x1={tk.x} x2={tk.x} y1={BOX.base + 2} y2={BOX.base + 8} stroke="var(--ink)" strokeWidth={2} strokeLinecap="round" />
+          <text x={tk.x} y={BOX.base + 23} textAnchor="middle" className="bell-tick">
+            {tk.label}
+          </text>
+        </g>
+      ))}
       <text x={BOX.left} y={H - 6} className="bell-axis">
         ← worse
       </text>
+      {unit && (
+        <text x={W / 2} y={H - 6} textAnchor="middle" className="bell-axis">
+          {unit}
+        </text>
+      )}
       <text x={BOX.right} y={H - 6} textAnchor="end" className="bell-axis">
         better →
       </text>

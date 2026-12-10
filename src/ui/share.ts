@@ -1,5 +1,6 @@
 /** Share text for the daily result + native share / clipboard fallback. */
-import { topLabel } from '../core/rank';
+import { overallPercentile } from '../core/rank';
+import { beatPct } from './ranks';
 
 export interface ShareRow {
   emoji: string;
@@ -27,8 +28,8 @@ export function emojiBar(percentile: number): string {
 export function buildShareText({ dayNum, overall, streak, rows, url }: ShareInput): string {
   const width = Math.max(0, ...rows.map((r) => r.name.length));
   const lines = [
-    `🐦 Daily Pigeon #${dayNum} — ${topLabel(overall)}`,
-    ...rows.map((r) => `${r.emoji} ${r.name.padEnd(width)} ${emojiBar(r.percentile)} ${topLabel(r.percentile)}`),
+    `🐦 Daily Pigeon #${dayNum} · Better than ${beatPct(overallPercentile(overall))}% of players`,
+    ...rows.map((r) => `${r.emoji} ${r.name.padEnd(width)} ${emojiBar(r.percentile)} ${beatPct(r.percentile)}%`),
     `Pigeon Score ${Math.round(overall)}${streak > 0 ? ` · 🔥${streak}` : ''}`,
   ];
   if (url) lines.push(url);

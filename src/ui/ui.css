@@ -352,9 +352,6 @@
 .rank-card { display: flex; flex-direction: column; gap: 6px; }
 .rank-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; }
 .rank-cheer { font: 600 16px/1.2 var(--font-display); color: var(--ink-soft); }
-.rank-top { font: 700 44px/1 var(--font-display); -webkit-text-stroke: 1.5px var(--ink); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink); }
-.rank-beat { font-weight: 800; font-size: 14px; color: var(--ink-soft); text-align: right; line-height: 1.2; }
-.rank-beat b { color: var(--ink); font-size: 18px; }
 .rank-note { margin-top: 2px; }
 .bell { width: 100%; height: auto; display: block; overflow: visible; }
 .bell-you { font: 700 13px var(--font-display); fill: #fff; }
@@ -388,8 +385,7 @@
 }
 .score-card > * { position: relative; }
 .score-label { font: 600 15px/1 var(--font-display); text-transform: uppercase; letter-spacing: .08em; }
-.score-big { font: 700 92px/0.95 var(--font-display); font-variant-numeric: tabular-nums; color: #fff; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 0 5px 0 var(--ink); }
-.score-top { font: 600 18px/1.2 var(--font-display); }
+.score-big { font: 700 84px/0.95 var(--font-display); font-variant-numeric: tabular-nums; color: #fff; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 0 5px 0 var(--ink); }
 .rank-badge {
   margin-top: 6px;
   padding: 7px 16px;
@@ -400,18 +396,106 @@
   box-shadow: 0 3px 0 var(--ink);
 }
 .rank-blurb { font-weight: 800; font-size: 14px; margin-top: 6px; }
-.mini-rows { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
-.mini-row { display: flex; align-items: center; gap: 10px; }
-.mini-emoji { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border: 2px solid var(--ink); border-radius: 12px; font-size: 22px; }
-.mini-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-.mini-top { display: flex; justify-content: space-between; gap: 8px; font-weight: 800; font-size: 14px; }
-.mini-name { font-family: var(--font-display); font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-raw { color: var(--ink-soft); white-space: nowrap; }
-.mini-bar { height: 12px; border: 2px solid var(--ink); border-radius: 999px; background: var(--bg); overflow: hidden; }
-.mini-bar span { display: block; height: 100%; border-right: 2px solid var(--ink); border-radius: 999px; }
-.mini-top-label { flex: none; width: 74px; text-align: right; font: 700 16px/1 var(--font-display); -webkit-text-stroke: .6px var(--ink); }
 .streak-row { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
 .streak-big { font: 600 20px/1 var(--font-display); }
+
+/* result: better-than line */
+.rank-row { align-items: center; }
+.rank-better { font: 700 26px/1.1 var(--font-display); letter-spacing: -.005em; }
+.top-chip {
+  flex: none;
+  padding: 5px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  font: 700 14px/1 var(--font-display);
+  color: var(--ink);
+  box-shadow: 0 2px 0 var(--ink);
+}
+.bell-tick { font: 700 11px var(--font-display); fill: var(--ink); }
+
+/* summary: overall curve */
+.overall-curve { width: 100%; height: auto; display: block; margin-top: 2px; }
+.oc-tick { font: 600 12px var(--font-display); fill: var(--ink); }
+.oc-you { font: 700 12px var(--font-display); fill: #fff; letter-spacing: .06em; }
+.score-better {
+  font: 700 21px/1.15 var(--font-display);
+  padding: 2px 6px;
+  text-wrap: balance;
+}
+.score-caption { font-size: 12px; font-weight: 800; color: rgba(31, 37, 68, .7); margin-top: 4px; }
+
+/* summary: flight log */
+.flight { padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+.flight-head { font: 700 15px/1 var(--font-display); letter-spacing: .08em; }
+.flight-head span { color: var(--ink-soft); font-weight: 600; letter-spacing: .02em; text-transform: none; }
+.flight-chart { display: flex; gap: 6px; }
+.flight-y { position: relative; width: 24px; flex: none; margin-top: 18px; }
+.flight-y span {
+  position: absolute; right: 0;
+  transform: translateY(-50%);
+  font: 600 11px/1 var(--font-display);
+  color: var(--ink-soft);
+}
+.flight-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.flight-plot {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 18px; /* headroom for a pigeon at 100% */
+  border-bottom: var(--outline) solid var(--ink);
+}
+.flight-grid { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--line); pointer-events: none; }
+.flight-col {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 12px 12px 0 0;
+  transition: background 150ms;
+}
+.flight-col.is-open { background: rgba(255, 194, 60, .18); }
+.flight-line {
+  position: absolute; bottom: 0; left: 50%;
+  width: 4px; margin-left: -2px;
+  border-radius: 4px 4px 0 0;
+  transition: height 900ms cubic-bezier(.2,.9,.3,1.05);
+}
+.flight-bird {
+  position: absolute; top: 0; left: 50%;
+  margin: -13px 0 0 -15px;
+  display: flex; align-items: center;
+  transition: transform 900ms cubic-bezier(.2,.9,.3,1.15);
+  will-change: transform;
+  z-index: 2;
+}
+.flight-bird-left { left: auto; right: 50%; margin: -13px -15px 0 0; flex-direction: row-reverse; }
+.flight-bird-left .flight-pct { margin: 0 2px 0 0; }
+.flight-bird svg { flex: none; filter: drop-shadow(0 2px 0 rgba(31, 37, 68, .2)); }
+.flight-pct {
+  margin-left: 2px;
+  padding: 2px 6px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  font: 700 12px/1 var(--font-display);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.tier-teal { background: var(--teal); }
+.tier-sun { background: var(--sun); }
+.tier-coral { background: var(--coral); }
+.flight-pct.tier-teal, .flight-pct.tier-coral { color: #fff; }
+.flight-pct.tier-sun { color: var(--ink); }
+.flight-labels { display: grid; grid-template-columns: repeat(3, 1fr); padding-top: 8px; }
+.flight-label { min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1px; }
+.flight-emoji { font-size: 20px; line-height: 1.1; }
+.flight-name { font: 600 14px/1.15 var(--font-display); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flight-raw { font-size: 12px; font-weight: 800; color: var(--ink-soft); white-space: nowrap; }
+.flight-detail { border-top: 2px dashed var(--line); padding-top: 8px; font-weight: 800; }
+.flight-detail p { color: var(--ink-soft); font-size: 14px; margin: 2px 0 4px; }
+.flight-hint { margin-top: -2px; }
 
 /* ---------- motion ---------- */
 .pop-in { animation: pop 380ms cubic-bezier(.2,.9,.3,1.4) both; }
@@ -439,10 +523,12 @@
   .logo-lg .logo-pigeon { font-size: 38px; }
   .game-name { font-size: 18px; }
   .game-emoji { width: 44px; height: 44px; font-size: 24px; }
-  .rank-top { font-size: 36px; }
-  .score-big { font-size: 76px; }
+  .score-big { font-size: 68px; }
+  .rank-better { font-size: 22px; }
+  .score-better { font-size: 18px; }
+  .flight-name { font-size: 12px; }
+  .flight-pct { font-size: 11px; padding: 2px 4px; }
   .result-score { font-size: 32px; }
-  .mini-top-label { width: 64px; font-size: 14px; }
   .modal-actions { flex-direction: column-reverse; }
 }
 @media (max-height: 640px) {

@@ -1,15 +1,15 @@
 import { useEffect } from 'react';
 import type { GameMeta } from '../../core/types';
-import { overallScore, topLabel } from '../../core/rank';
+import { betterThanLabel, overallPercentile, overallScore } from '../../core/rank';
 import { sfx } from '../../core/audio';
 import type { GameRecord } from '../../services/storage';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { Countdown } from '../components/Countdown';
-import { PigeonMark } from '../components/PigeonLogo';
-import { useCountUp, useTween } from '../hooks';
-import { pctColor, rankTitle } from '../ranks';
-import { SLOT_TONES } from './Home';
+import { FlightLog } from '../components/FlightLog';
+import { OverallCurve } from '../components/OverallCurve';
+import { useTween } from '../hooks';
+import { isPriorBased, rankTitle } from '../ranks';
 
 interface Props {
   dayNum: number;
@@ -23,11 +23,11 @@ interface Props {
 }
 
 export function DailySummary({ dayNum, lineup, records, streak, maxStreak, onShare, onHome, onRollover }: Props) {
-  const pcts = records.map((r) => r?.ranking?.percentile ?? 0);
-  const overall = overallScore(pcts);
-  const shown = useCountUp(Math.round(overall), 1400, 200);
-  const bars = useTween(true, 900, 500);
+  const overall = overallScore(records.map((r) => r?.ranking?.percentile ?? 0));
+  const rounded = Math.round(overall);
+  const t = useTween(true, 1400, 200);
   const rank = rankTitle(overall);
+  const better = overallPercentile(overall);
 
   useEffect(() => {
     const id = setTimeout(() => sfx.done(), 250);
@@ -45,43 +45,20 @@ export function DailySummary({ dayNum, lineup, records, streak, maxStreak, onSha
 
       <div className="summary-body">
         <Card tone="sun" className="score-card pop-in">
-          <PigeonMark size={64} className="score-mark bob" />
           <div className="score-label">Pigeon Score</div>
-          <div className="score-big" aria-label={`Pigeon Score ${Math.round(overall)}`}>
-            {shown}
+          <div className="score-big" aria-label={`Pigeon Score ${rounded}`}>
+            {Math.round(rounded * t)}
           </div>
-          <div className="score-top">{topLabel(overall)} overall</div>
+          <OverallCurve score={overall} t={t} />
+          <div className="score-better">{betterThanLabel(better)}</div>
           <div className="rank-badge">
             <span aria-hidden="true">{rank.emoji}</span> {rank.title}
           </div>
           <p className="rank-blurb">{rank.blurb}</p>
+          {isPriorBased(records) && <p className="score-caption">Based on expected scores until enough players finish today.</p>}
         </Card>
 
-        <Card className="mini-rows">
-          {lineup.map((g, i) => {
-            const r = records[i];
-            const p = r?.ranking?.percentile ?? 0;
-            return (
-              <div key={g.id} className="mini-row">
-                <div className={`mini-emoji bg-${SLOT_TONES[i % 3]}`} aria-hidden="true">
-                  {g.emoji}
-                </div>
-                <div className="mini-main">
-                  <div className="mini-top">
-                    <span className="mini-name">{g.name}</span>
-                    <span className="mini-raw">{r ? g.formatScore(r.raw) : '—'}</span>
-                  </div>
-                  <div className="mini-bar" role="img" aria-label={`Beat ${Math.round(p)}%`}>
-                    <span style={{ width: `${p * bars}%`, background: pctColor(p) }} />
-                  </div>
-                </div>
-                <div className="mini-top-label" style={{ color: pctColor(p) }}>
-                  {topLabel(p)}
-                </div>
-              </div>
-            );
-          })}
-        </Card>
+        <FlightLog lineup={lineup} records={records} />
 
         <div className="streak-row">
           <div className="streak-big">

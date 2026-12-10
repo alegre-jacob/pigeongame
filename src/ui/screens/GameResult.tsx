@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { GameMeta } from '../../core/types';
-import { topLabel } from '../../core/rank';
+import { betterThanLabel, topLabel } from '../../core/rank';
 import { sfx } from '../../core/audio';
 import type { GameRecord } from '../../services/storage';
 import { BellCurve } from '../components/BellCurve';
@@ -17,6 +17,11 @@ interface Props {
   done: boolean[];
   record: GameRecord;
   onNext: () => void;
+}
+
+/** Unit word from formatScore, e.g. "strokes" from "0 strokes" (empty for bare numbers). */
+function unitOf(meta: GameMeta): string {
+  return meta.formatScore(0).replace(/^[\d.,\s]+/, '').trim();
 }
 
 function cheer(p: number): string {
@@ -65,19 +70,21 @@ export function GameResult({ meta, index, total, done, record, onNext }: Props) 
           {ranking && pct != null ? (
             <>
               <div className="rank-row">
-                <div>
-                  <div className="rank-cheer">{cheer(pct)}</div>
-                  <div className="rank-top pop-in" style={{ color: pctColor(pct) }}>
+                <div className="rank-cheer">{cheer(pct)}</div>
+                {pct >= 50 && (
+                  <span className="top-chip" style={{ background: pctColor(pct) }}>
                     {topLabel(pct)}
-                  </div>
-                </div>
-                <div className="rank-beat">
-                  beat <b>{Math.round(pct)}%</b>
-                  <br />
-                  of players
-                </div>
+                  </span>
+                )}
               </div>
-              <BellCurve histogram={ranking.histogram} percentile={pct} higherIsBetter={meta.higherIsBetter} color={pctColor(pct)} />
+              <div className="rank-better pop-in">{betterThanLabel(pct)}</div>
+              <BellCurve
+                histogram={ranking.histogram}
+                percentile={pct}
+                higherIsBetter={meta.higherIsBetter}
+                color={pctColor(pct)}
+                unit={unitOf(meta)}
+              />
               <p className="fine rank-note">
                 {ranking.n >= 1
                   ? `Ranked against ${ranking.n.toLocaleString('en-US')} other player${ranking.n === 1 ? '' : 's'} today${ranking.n < 50 ? ' (early bird, still settling)' : ''}.`
