@@ -26,7 +26,12 @@ export interface GameRecord {
 }
 
 export interface RunState {
+  /** UTC day this run belongs to. */
   day: string;
+  /** Puzzle key used for lineup + seeds: the day itself, or `${day}#r${n}` for dev replays. */
+  key: string;
+  /** 0 for the real daily run; n ≥ 1 for dev "infinite play" replays (never submitted, no streak). */
+  replay: number;
   /** Game ids for the day, frozen at first load so a mid-day deploy can't reshuffle a run. */
   lineup: string[];
   /** Index of the current (next unplayed) game; 3 when the day is complete. */
@@ -80,9 +85,16 @@ export function writeJSON(key: string, value: unknown): void {
 
 // ---------- Today's run ----------
 
-export function freshRun(day: string, lineup: string[]): RunState {
-  return { day, lineup: lineup.slice(), index: 0, started: null, results: lineup.map(() => null) };
+export function freshRun(day: string, lineup: string[], replay = 0): RunState {
+  return { day, key: replayKey(day, replay), replay, lineup: lineup.slice(), index: 0, started: null, results: lineup.map(() => null) };
 }
+
+/** Puzzle key for a run: the plain day for the real daily, `${day}#r${n}` for replay n. */
+export function replayKey(day: string, replay: number): string {
+  return replay > 0 ? `${day}#r${replay}` : day;
+}
+
+export const isReplay = (run: RunState) => run.replay > 0;
 
 /** First game without a recorded raw score (=== lineup.length when the day is complete). */
 export function nextIndex(run: RunState): number {
@@ -114,9 +126,16 @@ function validRun(x: unknown, day: string, isKnownGame: (id: string) => boolean)
  * a started-but-unfinished game is simply played again from scratch (same seed → same board).
  */
 export function loadRun(day: string, defaultLineup: string[], isKnownGame: (id: string) => boolean = () => true): RunState {
+  // Note: a stored replay run for today is resumed as-is (its lineup was derived from its own key).
   const stored = readJSON<unknown>(KEYS.run);
   if (validRun(stored, day, isKnownGame)) {
-    const run: RunState = { ...stored, started: typeof stored.started === 'number' ? stored.started : null };
+    const replay = typeof stored.replay === 'number' && stored.replay > 0 ? Math.floor(stored.replay) : 0;
+    const run: RunState = {
+      ...stored,
+      replay,
+      key: replayKey(day, replay),
+      started: typeof stored.started === 'number' ? stored.started : null,
+    };
     run.index = nextIndex(run);
     return run;
   }

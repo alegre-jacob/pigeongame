@@ -10,6 +10,8 @@ export interface ShareRow {
 
 export interface ShareInput {
   dayNum: number;
+  /** Overrides "#N", e.g. "#10 · replay 2". */
+  label?: string;
   overall: number;
   streak: number;
   rows: ShareRow[];
@@ -25,10 +27,10 @@ export function emojiBar(percentile: number): string {
   return sq.repeat(filled) + '⬜'.repeat(BAR_LEN - filled);
 }
 
-export function buildShareText({ dayNum, overall, streak, rows, url }: ShareInput): string {
+export function buildShareText({ dayNum, label, overall, streak, rows, url }: ShareInput): string {
   const width = Math.max(0, ...rows.map((r) => r.name.length));
   const lines = [
-    `🐦 Daily Pigeon #${dayNum} · Better than ${beatPct(overallPercentile(overall))}% of players`,
+    `🐦 Daily Pigeon ${label ?? `#${dayNum}`} · Better than ${beatPct(overallPercentile(overall))}% of players`,
     ...rows.map((r) => `${r.emoji} ${r.name.padEnd(width)} ${emojiBar(r.percentile)} ${beatPct(r.percentile)}%`),
     `Pigeon Score ${Math.round(overall)}${streak > 0 ? ` · 🔥${streak}` : ''}`,
   ];

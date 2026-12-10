@@ -2,14 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import './ui/ui.css';
 import type { GameDetail, GameMeta } from './core/types';
 import { gameById } from './games/registry';
-import { dailyLineup } from './core/rotation';
-import { dayNumber, gameSeed, todayKey } from './core/seed';
+import { dayNumber, todayKey } from './core/seed';
 import { overallScore } from './core/rank';
 import { sfx } from './core/audio';
 import {
   isComplete,
+  isReplay,
   liveStreak,
-  loadRun,
   loadStreak,
   markStarted,
   nextIndex,
@@ -20,7 +19,10 @@ import {
   type RunState,
   type Streak,
 } from './services/storage';
-import { flushQueue, submitScore } from './services/scores';
+import { flushQueue, priorRanking, submitScore } from './services/scores';
+import { loadDev, saveDev, type DevOptions } from './services/dev';
+import { afterFinish, initRun, newRun, puzzleLabel, seedFor, type Screen } from './ui/flow';
+import { DevPanel } from './ui/components/DevPanel';
 import { ensureSession, supabase } from './services/supabase';
 import { buildShareText, shareText, siteUrl } from './ui/share';
 import { Toast, type ToastMsg } from './ui/components/Toast';
@@ -29,18 +31,6 @@ import { Intro } from './ui/screens/Intro';
 import { Play } from './ui/screens/Play';
 import { GameResult } from './ui/screens/GameResult';
 import { DailySummary } from './ui/screens/DailySummary';
-
-type Screen =
-  | { name: 'home' }
-  | { name: 'intro'; index: number }
-  | { name: 'play'; index: number; nonce: number }
-  | { name: 'result'; index: number }
-  | { name: 'summary' };
-
-function initRun(day: string): RunState {
-  const ids = dailyLineup(day).map((g) => g.id);
-  return loadRun(day, ids, (id) => gameById(id) != null);
-}
 
 export default function App() {
   const [boot] = useState(() => {
@@ -69,11 +59,15 @@ function Game({ initial }: { initial: RunState }) {
   const [screen, setScreen] = useState<Screen>({ name: 'home' });
   const [streak, setStreak] = useState<Streak>(loadStreak);
   const [toast, setToast] = useState<ToastMsg | null>(null);
+  const [dev, setDevState] = useState<DevOptions>(loadDev);
+  const [devOpen, setDevOpen] = useState(false);
   const inflight = useRef(new Set<string>());
   const runRef = useRef(run);
   runRef.current = run;
 
   const day = run.day;
+  const replay = isReplay(run);
+  const label = puzzleLabel(dayNumber(day), run.replay);
   const lineup = useMemo(() => run.lineup.map((id) => gameById(id)).filter((g): g is GameMeta => !!g), [run.lineup]);
   const done = run.results.map((r) => r != null);
 
@@ -98,12 +92,14 @@ function Game({ initial }: { initial: RunState }) {
       const r = runRef.current;
       const rec = r.results[i];
       const meta = gameById(r.lineup[i]);
-      const key = `${r.day}:${i}`;
+      const key = `${r.key}:${i}`;
       if (!rec || rec.ranking || !meta || inflight.current.has(key)) return;
       inflight.current.add(key);
-      submitScore(r.day, meta, rec.raw)
+      // Dev replays are never submitted: rank offline against the prior so real data stays clean.
+      const ranked = isReplay(r) ? Promise.resolve(priorRanking(meta, rec.raw)) : submitScore(r.day, meta, rec.raw);
+      ranked
         .then((ranking) => {
-          if (runRef.current.day === r.day) setRun((cur) => recordRanking(cur, i, ranking));
+          if (runRef.current.key === r.key) setRun((cur) => recordRanking(cur, i, ranking));
         })
         .finally(() => inflight.current.delete(key));
     },
@@ -120,15 +116,15 @@ function Game({ initial }: { initial: RunState }) {
         });
     }
     runRef.current.results.forEach((r, i) => r && !r.ranking && rankGame(i));
-  }, [rankGame, day]);
+  }, [rankGame, run.key]);
 
-  // Day complete + fully ranked → streak & history (idempotent per day).
+  // Day complete + fully ranked → streak & history (idempotent per day; replays never count).
   const allRanked = run.results.every((r) => r?.ranking);
   useEffect(() => {
-    if (!allRanked) return;
+    if (!allRanked || replay) return;
     const overall = overallScore(runRef.current.results.map((r) => r!.ranking!.percentile));
     setStreak(recordDayComplete(day, overall).streak);
-  }, [allRanked, day]);
+  }, [allRanked, day, replay]);
 
   /** New UTC day: only switch when the player is between games. */
   const rollover = useCallback(() => {
@@ -176,14 +172,37 @@ function Game({ initial }: { initial: RunState }) {
 
   const finishGame = (i: number, score: number, detail?: GameDetail) => {
     setRun((r) => recordRaw(r, i, score, detail));
-    rankGame(i);
-    setScreen({ name: 'result', index: i });
+    rankGame(i); // in the background; the summary picks it up when it lands
+    setScreen(afterFinish(i, runRef.current.lineup.length, dev.showResults));
+  };
+
+  const setDev = (patch: Partial<DevOptions>) => {
+    const next = { ...dev, ...patch };
+    saveDev(next);
+    setDevState(next);
+  };
+
+  /** Dev infinite play: fresh run with a new puzzle key → new lineup + boards. */
+  const playAgain = () => {
+    const r = runRef.current;
+    const today = todayKey();
+    const fresh = newRun(today, today === r.day ? r.replay + 1 : 1);
+    setRun(() => fresh);
+    setScreen({ name: 'intro', index: 0 });
+  };
+
+  const resetToday = () => {
+    setRun(() => newRun(todayKey(), 0));
+    setScreen({ name: 'home' });
+    setDevOpen(false);
+    showToast("Today's progress cleared");
   };
 
   const share = async () => {
     const r = runRef.current;
     const text = buildShareText({
       dayNum: dayNumber(r.day),
+      label: puzzleLabel(dayNumber(r.day), r.replay),
       overall: overallScore(r.results.map((x) => x?.ranking?.percentile ?? 0)),
       streak: liveStreak(streak, todayKey()),
       rows: lineup.map((g, i) => ({ emoji: g.emoji, name: g.name, percentile: r.results[i]?.ranking?.percentile ?? 0 })),
@@ -202,11 +221,15 @@ function Game({ initial }: { initial: RunState }) {
       body = (
         <Home
           day={day}
-          dayNum={dayNumber(day)}
+          label={label}
           lineup={lineup}
           run={run}
           streak={liveStreak(streak, todayKey())}
+          infinite={dev.infinite}
           onPlay={goNext}
+          onPlayAgain={playAgain}
+          onSeeResults={() => setScreen({ name: 'summary' })}
+          onOpenDev={() => setDevOpen(true)}
           onRollover={rollover}
         />
       );
@@ -234,7 +257,7 @@ function Game({ initial }: { initial: RunState }) {
           index={screen.index}
           total={total}
           done={done}
-          seed={gameSeed(day, meta.id)}
+          seed={seedFor(run, meta.id)}
           onFinish={(score, detail) => finishGame(screen.index, score, detail)}
           onQuit={() => setScreen({ name: 'home' })}
         />
@@ -262,9 +285,10 @@ function Game({ initial }: { initial: RunState }) {
     case 'summary':
       body = (
         <DailySummary
-          dayNum={dayNumber(day)}
+          label={label}
           lineup={lineup}
           records={run.results}
+          onPlayAgain={dev.infinite ? playAgain : undefined}
           streak={liveStreak(streak, todayKey())}
           maxStreak={streak.max}
           onShare={share}
@@ -280,6 +304,7 @@ function Game({ initial }: { initial: RunState }) {
       <div key={screen.name + ('index' in screen ? screen.index : '')} className="screen-wrap">
         {body}
       </div>
+      <DevPanel open={devOpen} options={dev} onChange={setDev} onReset={resetToday} onClose={() => setDevOpen(false)} />
       <Toast toast={toast} />
     </div>
   );

@@ -1,30 +1,36 @@
 import type { GameMeta } from '../../core/types';
-import { topLabel } from '../../core/rank';
 import type { RunState } from '../../services/storage';
 import { prettyDay } from '../../services/dates';
-import { Button } from '../components/Button';
+import { Button, IconButton } from '../components/Button';
 import { Countdown } from '../components/Countdown';
 import { MuteToggle } from '../components/MuteToggle';
 import { PigeonLogo } from '../components/PigeonLogo';
-import { pctColor } from '../ranks';
+import { beatPct, pctColor } from '../ranks';
 
 export const SLOT_TONES = ['coral', 'sky', 'grape'] as const;
 
 interface Props {
   day: string;
-  dayNum: number;
+  /** "#10" or "#10 · replay 2". */
+  label: string;
   lineup: GameMeta[];
   run: RunState;
   streak: number;
+  /** Dev infinite play: completed days offer "Play again". */
+  infinite: boolean;
   onPlay: () => void;
+  onPlayAgain: () => void;
+  onSeeResults: () => void;
+  onOpenDev: () => void;
   onRollover: () => void;
 }
 
-export function Home({ day, dayNum, lineup, run, streak, onPlay, onRollover }: Props) {
+export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlayAgain, onSeeResults, onOpenDev, onRollover }: Props) {
   const next = run.results.findIndex((r) => r == null);
   const complete = next === -1;
   const started = run.results.some(Boolean) || run.started != null;
   const cta = complete ? 'See results' : started ? 'Continue' : 'Play';
+  const again = complete && infinite;
 
   return (
     <div className="screen home">
@@ -33,13 +39,19 @@ export function Home({ day, dayNum, lineup, run, streak, onPlay, onRollover }: P
           <span aria-hidden="true">🔥</span>
           <b>{streak}</b>
         </div>
-        <MuteToggle />
+        {infinite && <span className="dev-badge">DEV</span>}
+        <div className="home-top-right">
+          <IconButton aria-label="Dev options" onClick={onOpenDev}>
+            ⚙️
+          </IconButton>
+          <MuteToggle />
+        </div>
       </header>
 
       <div className="home-hero pop-in">
         <PigeonLogo size="lg" />
         <div className="home-day">
-          <span className="day-badge">#{dayNum}</span>
+          <span className="day-badge">{label}</span>
           <span className="home-date">{prettyDay(day)}</span>
         </div>
       </div>
@@ -69,7 +81,7 @@ export function Home({ day, dayNum, lineup, run, streak, onPlay, onRollover }: P
                     <span className="done-score">{g.formatScore(rec.raw)}</span>
                     {pct != null && (
                       <span className="done-top" style={{ color: pctColor(pct) }}>
-                        {topLabel(pct)}
+                        Beat {beatPct(pct)}%
                       </span>
                     )}
                   </>
@@ -85,13 +97,24 @@ export function Home({ day, dayNum, lineup, run, streak, onPlay, onRollover }: P
       </ol>
 
       <div className="home-cta">
-        <Button size="lg" block variant={complete ? 'teal' : 'coral'} onClick={onPlay}>
-          {cta}
-        </Button>
+        {again ? (
+          <>
+            <Button size="lg" block variant="grape" onClick={onPlayAgain}>
+              Play again
+            </Button>
+            <Button variant="ghost" size="sm" onClick={onSeeResults}>
+              See last results
+            </Button>
+          </>
+        ) : (
+          <Button size="lg" block variant={complete ? 'teal' : 'coral'} onClick={onPlay}>
+            {cta}
+          </Button>
+        )}
       </div>
 
       <footer className="home-foot">
-        <Countdown onZero={onRollover} />
+        {!again && <Countdown onZero={onRollover} />}
         <p className="fine">Three tiny games. One score. Same puzzles for everyone, every day.</p>
       </footer>
     </div>

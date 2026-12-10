@@ -12,7 +12,10 @@ import { useTween } from '../hooks';
 import { isPriorBased, rankTitle } from '../ranks';
 
 interface Props {
-  dayNum: number;
+  /** "#10" or "#10 · replay 2". */
+  label: string;
+  /** Present when dev infinite play is on: replaces the countdown with "Play again". */
+  onPlayAgain?: () => void;
   lineup: GameMeta[];
   records: (GameRecord | null)[];
   streak: number;
@@ -22,7 +25,7 @@ interface Props {
   onRollover: () => void;
 }
 
-export function DailySummary({ dayNum, lineup, records, streak, maxStreak, onShare, onHome, onRollover }: Props) {
+export function DailySummary({ label, onPlayAgain, lineup, records, streak, maxStreak, onShare, onHome, onRollover }: Props) {
   const overall = overallScore(records.map((r) => r?.ranking?.percentile ?? 0));
   const rounded = Math.round(overall);
   const t = useTween(true, 1400, 200);
@@ -40,7 +43,7 @@ export function DailySummary({ dayNum, lineup, records, streak, maxStreak, onSha
         <Button variant="ghost" size="sm" onClick={onHome}>
           ← Home
         </Button>
-        <span className="day-badge">#{dayNum}</span>
+        <span className="day-badge">{label}</span>
       </header>
 
       <div className="summary-body">
@@ -72,7 +75,13 @@ export function DailySummary({ dayNum, lineup, records, streak, maxStreak, onSha
         <Button size="lg" block variant="coral" icon="📣" onClick={onShare}>
           Share
         </Button>
-        <Countdown label="Next pigeon in" onZero={onRollover} />
+        {onPlayAgain ? (
+          <Button size="lg" block variant="grape" onClick={onPlayAgain}>
+            Play again
+          </Button>
+        ) : (
+          <Countdown label="Next pigeon in" onZero={onRollover} />
+        )}
       </div>
     </div>
   );
