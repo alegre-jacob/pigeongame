@@ -52,7 +52,7 @@ export const GAMES: GameMeta[] = [
     higherIsBetter: true,
     emoji: '🏹',
     howTo: 'Drag down to draw, slide to aim, release to fire. Watch the wind. 9 arrows.',
-    prior: { mean: 58, sd: 12 },
+    prior: { mean: 72, sd: 8 },
     formatScore: (n) => `${fmt(n)} pts`,
     load: () => import('./archery').then((m) => m.default),
   },
