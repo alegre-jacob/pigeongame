@@ -167,7 +167,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         if (len > longest.length) longest = word;
         const c = tileCenter(scene.L, lastIdx);
         scene.pops.push({ text: `+${fmt(pts)}`, x: c.x, y: c.y, age: 0 });
-        scene.flash = `${word.toUpperCase()}  +${fmt(pts)}`;
+        scene.flash = `+${fmt(pts)}`;
         scene.flashAge = 0;
         if (len >= 6) sfx.great();
         else sfx.good();

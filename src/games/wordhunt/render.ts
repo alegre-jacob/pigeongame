@@ -110,7 +110,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
       ctx.font = `700 ${fs}px ${theme.font.display}`;
     }
     ctx.fillStyle = active && s.state === 'new' ? '#fff' : active ? C.ink : s.flash.startsWith('+') ? C.teal : C.inkSoft;
-    ctx.globalAlpha = active ? 1 : Math.max(0, Math.min(1, 1.6 - s.flashAge));
+    ctx.globalAlpha = active ? 1 : Math.max(0, 1 - s.flashAge / 0.5);
     ctx.fillText(t, b.x + b.w / 2, b.y + b.h / 2 + 1);
     ctx.globalAlpha = 1;
   }
