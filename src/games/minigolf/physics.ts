@@ -3,7 +3,13 @@ import type { Hole, Mover, Rect, Vec } from './holes';
 
 export const DT = 1 / 240;
 export const BALL_R = 6;
-export const WALL_R = 5.5;
+/** Collision radius (half thickness) of thin stick walls, the slider, and the course border/solids. */
+export const STICK_R = 3;
+export const SLIDE_R = 2;
+export const BORDER_R = 0;
+export const GEAR_E = 0.8;
+/** Fraction of the tangential relative velocity a gear removes on contact (so the ball picks up the gear's spin). */
+export const GEAR_GRIP = 0.5;
 export const CUP_R = 10.5;
 export const WALL_E = 0.8;
 export const BUMPER_E = 1.1;
@@ -78,40 +84,45 @@ export interface World {
 export function moverGeom(m: Mover, t: number): MoverGeom {
   const w = (Math.PI * 2) / m.period;
   const a = w * t + m.phase;
-  if (m.kind === 'slide') {
-    const s = Math.sin(a);
-    const c = Math.cos(a);
-    return { cx: m.x + m.dx * s, cy: m.y + m.dy * s, vx: m.dx * c * w, vy: m.dy * c * w, angle: 0, omega: 0 };
-  }
-  return { cx: m.x, cy: m.y, vx: 0, vy: 0, angle: a, omega: w };
+  const s = Math.sin(a);
+  const c = Math.cos(a);
+  return { cx: m.x + m.dx * s, cy: m.y + m.dy * s, vx: m.dx * c * w, vy: m.dy * c * w, angle: 0, omega: 0 };
+}
+
+export function gearAngle(omegaPeriod: number, phase: number, t: number): number {
+  return ((Math.PI * 2) / omegaPeriod) * t + phase;
 }
 
 function staticSegs(h: Hole): Seg[] {
   const segs: Seg[] = [];
-  const b = h.boundary;
-  for (let i = 0; i < b.length; i++) {
-    const p = b[i];
-    const q = b[(i + 1) % b.length];
-    segs.push({ ax: p.x, ay: p.y, bx: q.x, by: q.y, rad: WALL_R });
-  }
-  for (const w of h.walls) segs.push({ ax: w.x1, ay: w.y1, bx: w.x2, by: w.y2, rad: WALL_R });
+  const loop = (pts: Vec[], rad: number) => {
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const q = pts[(i + 1) % pts.length];
+      segs.push({ ax: p.x, ay: p.y, bx: q.x, by: q.y, rad });
+    }
+  };
+  loop(h.boundary, BORDER_R);
+  for (const s of h.solids) loop(s, BORDER_R);
+  for (const w of h.walls) segs.push({ ax: w.x1, ay: w.y1, bx: w.x2, by: w.y2, rad: STICK_R });
   for (const r of h.blocks) {
-    const x2 = r.x + r.w;
-    const y2 = r.y + r.h;
-    segs.push({ ax: r.x, ay: r.y, bx: x2, by: r.y, rad: WALL_R });
-    segs.push({ ax: x2, ay: r.y, bx: x2, by: y2, rad: WALL_R });
-    segs.push({ ax: x2, ay: y2, bx: r.x, by: y2, rad: WALL_R });
-    segs.push({ ax: r.x, ay: y2, bx: r.x, by: r.y, rad: WALL_R });
+    loop(
+      [
+        { x: r.x, y: r.y },
+        { x: r.x + r.w, y: r.y },
+        { x: r.x + r.w, y: r.y + r.h },
+        { x: r.x, y: r.y + r.h },
+      ],
+      BORDER_R,
+    );
   }
   return segs;
 }
 
 function makeDyn(h: Hole): Seg[] {
-  const m = h.mover;
-  if (!m) return [];
-  const mk = (rad: number): Seg => ({ ax: 0, ay: 0, bx: 0, by: 0, rad, mv: { cx: 0, cy: 0, vx: 0, vy: 0, w: 0 } });
-  if (m.kind === 'slide') return [mk(WALL_R), mk(WALL_R), mk(WALL_R), mk(WALL_R)];
-  return [mk(m.thick / 2 + 2)];
+  if (!h.mover) return [];
+  const mk = (): Seg => ({ ax: 0, ay: 0, bx: 0, by: 0, rad: SLIDE_R, mv: { cx: 0, cy: 0, vx: 0, vy: 0, w: 0 } });
+  return [mk(), mk(), mk(), mk()];
 }
 
 function updateDyn(w: World) {
@@ -125,32 +136,22 @@ function updateDyn(w: World) {
     s.mv!.cy = g.cy;
     s.mv!.vx = g.vx;
     s.mv!.vy = g.vy;
-    s.mv!.w = g.omega;
+    s.mv!.w = 0;
   }
-  if (m.kind === 'slide') {
-    const x1 = g.cx - m.w / 2;
-    const x2 = g.cx + m.w / 2;
-    const y1 = g.cy - m.h / 2;
-    const y2 = g.cy + m.h / 2;
-    const set = (s: Seg, ax: number, ay: number, bx: number, by: number) => {
-      s.ax = ax;
-      s.ay = ay;
-      s.bx = bx;
-      s.by = by;
-    };
-    set(d[0], x1, y1, x2, y1);
-    set(d[1], x2, y1, x2, y2);
-    set(d[2], x2, y2, x1, y2);
-    set(d[3], x1, y2, x1, y1);
-  } else {
-    const hx = (Math.cos(g.angle) * m.len) / 2;
-    const hy = (Math.sin(g.angle) * m.len) / 2;
-    const s = d[0];
-    s.ax = g.cx - hx;
-    s.ay = g.cy - hy;
-    s.bx = g.cx + hx;
-    s.by = g.cy + hy;
-  }
+  const x1 = g.cx - m.w / 2;
+  const x2 = g.cx + m.w / 2;
+  const y1 = g.cy - m.h / 2;
+  const y2 = g.cy + m.h / 2;
+  const set = (s: Seg, ax: number, ay: number, bx: number, by: number) => {
+    s.ax = ax;
+    s.ay = ay;
+    s.bx = bx;
+    s.by = by;
+  };
+  set(d[0], x1, y1, x2, y1);
+  set(d[1], x2, y1, x2, y2);
+  set(d[2], x2, y2, x1, y2);
+  set(d[3], x1, y2, x1, y1);
 }
 
 /** Create a world with the ball resting on the tee (optionally at a custom spot/time for searches). */
@@ -251,6 +252,52 @@ function collideSeg(w: World, s: Seg) {
     w.vx = rvx - k * nx + svx;
     w.vy = rvy - k * ny + svy;
     if (-vn > 60) w.events.push({ type: 'wall', strength: Math.min(1, -vn / 450) });
+  }
+}
+
+/**
+ * Gears are solid discs that spin about their centre. The ball bounces off them (restitution GEAR_E)
+ * and the contact surface drags it: GEAR_GRIP of the tangential relative velocity is removed, so the
+ * ball leaves with some of the gear's tangential (spin) velocity.
+ */
+function collideGears(w: World) {
+  for (const gr of w.hole.gears) {
+    const om = (Math.PI * 2) / gr.period;
+    const dx = w.x - gr.x;
+    const dy = w.y - gr.y;
+    const R = BALL_R + gr.r;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= R * R) continue;
+    const d = Math.sqrt(d2) || 1e-6;
+    const nx = dx / d;
+    const ny = dy / d;
+    w.x = gr.x + nx * R;
+    w.y = gr.y + ny * R;
+    const qx = gr.x + nx * gr.r;
+    const qy = gr.y + ny * gr.r;
+    const svx = -om * (qy - gr.y);
+    const svy = om * (qx - gr.x);
+    let rvx = w.vx - svx;
+    let rvy = w.vy - svy;
+    const vn = rvx * nx + rvy * ny;
+    if (vn < 0) {
+      const e = -vn < 20 ? 0 : GEAR_E;
+      rvx -= (1 + e) * vn * nx;
+      rvy -= (1 + e) * vn * ny;
+      const tn = rvx * nx + rvy * ny;
+      const tx = rvx - tn * nx;
+      const ty = rvy - tn * ny;
+      rvx -= tx * GEAR_GRIP;
+      rvy -= ty * GEAR_GRIP;
+      w.vx = rvx + svx;
+      w.vy = rvy + svy;
+      const sp = Math.hypot(w.vx, w.vy);
+      if (sp > MAX_BALL_SPEED) {
+        w.vx *= MAX_BALL_SPEED / sp;
+        w.vy *= MAX_BALL_SPEED / sp;
+      }
+      if (-vn > 60) w.events.push({ type: 'wall', strength: Math.min(1, -vn / 450) });
+    }
   }
 }
 
@@ -356,6 +403,7 @@ export function stepWorld(w: World) {
     for (const s of w.statics) collideSeg(w, s);
     for (const s of w.dyn) collideSeg(w, s);
     collideBumpers(w);
+    collideGears(w);
   }
   sp = Math.hypot(w.vx, w.vy);
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HOLES as ALL_HOLES, pickHole, type Hole } from './holes';
-import { BALL_R, DT, WALL_R, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
+import { BALL_R, DT, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
+import { PAD, courseBox, scaleRange, stepCam, targetCam } from './camera';
 import { MAX_STROKES, resultLabel, scoreLabel } from './scoring';
 
 describe('course selection', () => {
@@ -26,13 +27,16 @@ describe('hole data', () => {
       expect(pointInPolygon(h.boundary, h.cup.x, h.cup.y)).toBe(true);
       const w = createWorld(h);
       for (const p of [h.tee, h.cup]) {
+        for (const gr of h.gears) expect(Math.hypot(p.x - gr.x, p.y - gr.y)).toBeGreaterThan(gr.r + BALL_R + 2);
+        for (const b of h.bumpers) expect(Math.hypot(p.x - b.x, p.y - b.y)).toBeGreaterThan(b.r + BALL_R + 2);
+        for (const sl of h.sand) expect(p.x >= sl.x && p.x <= sl.x + sl.w && p.y >= sl.y && p.y <= sl.y + sl.h).toBe(false);
         for (const s of w.statics) {
           const abx = s.bx - s.ax;
           const aby = s.by - s.ay;
           const l2 = abx * abx + aby * aby;
           const t = Math.max(0, Math.min(1, ((p.x - s.ax) * abx + (p.y - s.ay) * aby) / l2));
           const d = Math.hypot(p.x - (s.ax + abx * t), p.y - (s.ay + aby * t));
-          expect(d).toBeGreaterThan(BALL_R + WALL_R + 2);
+          expect(d).toBeGreaterThan(BALL_R + s.rad + 2);
         }
       }
     });
@@ -75,7 +79,7 @@ describe('physics', () => {
   });
 
   it('a putt straight at the cup at the right power sinks', () => {
-    const h: Hole = { ...ALL_HOLES[0], walls: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], tee: { x: 200, y: 600 }, cup: { x: 200, y: 150 } };
+    const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], tee: { x: 200, y: 600 }, cup: { x: 200, y: 150 } };
     let sunk = false;
     for (let p = 0.3; p <= 0.95 && !sunk; p += 0.005) {
       const w = createWorld(h);
@@ -95,7 +99,7 @@ describe('physics', () => {
   });
 
   it('sand stops the ball sooner than grass', () => {
-    const h: Hole = { ...ALL_HOLES[0], walls: [], bumpers: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], tee: { x: 200, y: 600 }, sand: [{ x: 150, y: 330, w: 100, h: 100 }] };
+    const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], tee: { x: 200, y: 600 }, sand: [{ x: 150, y: 330, w: 100, h: 100 }] };
     const grass = createWorld({ ...h, sand: [] });
     const sand = createWorld(h);
     shoot(grass, -Math.PI / 2, 0.45);
@@ -113,6 +117,116 @@ describe('physics', () => {
       return [w.x, w.y, w.time];
     };
     expect(run()).toEqual(run());
+  });
+});
+
+describe('diagonal edges', () => {
+  const diag: Hole = {
+    ...ALL_HOLES[0],
+    walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined,
+    // 45 degree wall from (100,300) to (300,100) closes the top-right of a triangle
+    boundary: [{ x: 100, y: 100 }, { x: 100, y: 300 }, { x: 300, y: 100 }],
+    tee: { x: 130, y: 130 },
+    cup: { x: 110, y: 290 },
+  };
+  it('reflects off a 45 degree edge and stays inside', () => {
+    const w = createWorld(diag, { x: 150, y: 150 });
+    shoot(w, 0, 0.5); // heading +x, should hit the hypotenuse x+y=400 and bounce toward +y
+    let sawDownward = false;
+    for (let i = 0; i < 240 * 3; i++) {
+      stepWorld(w);
+      expect(pointInPolygon(diag.boundary, w.x, w.y)).toBe(true);
+      if (w.vy > 20) sawDownward = true;
+    }
+    expect(sawDownward).toBe(true);
+    expect(w.escapes).toBe(0);
+  });
+  it('perfect mirror: speed along the normal flips, tangent kept (approx e=0.8)', () => {
+    const w = createWorld(diag, { x: 200, y: 120 });
+    shoot(w, 0, 0.6);
+    const v0 = w.vx;
+    for (let i = 0; i < 240 && w.vy < 5; i++) stepWorld(w);
+    // reflecting (+x) off the x+y=400 wall gives mostly +y
+    expect(w.vy).toBeGreaterThan(Math.abs(w.vx) * 0.5);
+    expect(v0).toBeGreaterThan(0);
+  });
+  it('max power at the diagonal never escapes', () => {
+    for (let k = 0; k < 36; k++) {
+      const w = createWorld(diag, { x: 150, y: 200 });
+      shoot(w, (k / 36) * Math.PI * 2, 1);
+      for (let i = 0; i < 240 * 4; i++) {
+        stepWorld(w);
+        expect(pointInPolygon(diag.boundary, w.x, w.y)).toBe(true);
+      }
+    }
+  });
+});
+
+describe('gear', () => {
+  const room: Hole = {
+    ...ALL_HOLES[0],
+    walls: [], solids: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined,
+    boundary: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 400 }, { x: 0, y: 400 }],
+    tee: { x: 50, y: 50 }, cup: { x: 380, y: 380 },
+    gears: [{ x: 200, y: 200, r: 30, period: 1, phase: 0 }],
+  };
+  it('is solid: ball aimed through the centre bounces back', () => {
+    const w = createWorld(room, { x: 50, y: 200 });
+    shoot(w, 0, 0.8);
+    let minD = Infinity;
+    for (let i = 0; i < 240 * 2; i++) {
+      stepWorld(w);
+      minD = Math.min(minD, Math.hypot(w.x - 200, w.y - 200));
+    }
+    expect(minD).toBeGreaterThanOrEqual(30 + BALL_R - 0.5);
+    expect(w.x).toBeLessThan(200);
+  });
+  it('adds tangential velocity from spin (counter-spinning gears deflect oppositely)', () => {
+    const run = (period: number) => {
+      const h: Hole = { ...room, gears: [{ x: 200, y: 200, r: 30, period, phase: 0 }] };
+      const w = createWorld(h, { x: 50, y: 200 });
+      shoot(w, 0, 0.5);
+      for (let i = 0; i < 240 * 0.8 && w.x < 400; i++) stepWorld(w);
+      return w.vy;
+    };
+    const cw = run(1);
+    const ccw = run(-1);
+    // Ball hits the left face (x=164). A clockwise (positive) gear moves that face upward (negative y).
+    expect(cw).toBeLessThan(-1);
+    expect(ccw).toBeGreaterThan(1);
+  });
+  it('stationary-equivalent gear (huge period) gives a symmetric straight bounce', () => {
+    const h: Hole = { ...room, gears: [{ x: 200, y: 200, r: 30, period: 1e9, phase: 0 }] };
+    const w = createWorld(h, { x: 50, y: 200 });
+    shoot(w, 0, 0.5);
+    for (let i = 0; i < 240 * 0.8; i++) stepWorld(w);
+    expect(Math.abs(w.vy)).toBeLessThan(0.5);
+  });
+});
+
+describe('camera', () => {
+  const h = ALL_HOLES[0];
+  it('zoomed-in window is about 220x300 and whole-hole view fits the course', () => {
+    const W = 390;
+    const H = 700;
+    const { sFull, sIn } = scaleRange(h, W, H);
+    expect(sIn).toBeGreaterThanOrEqual(sFull);
+    const b = courseBox(h);
+    expect((b.maxX - b.minX) * sFull).toBeLessThanOrEqual(W + 0.01);
+    expect((b.maxY - b.minY) * sFull).toBeLessThanOrEqual(H + 0.01);
+    expect(PAD).toBeGreaterThan(0);
+    const inCam = targetCam(h, W, H, h.tee.x, h.tee.y, 0);
+    const full = targetCam(h, W, H, h.tee.x, h.tee.y, 1);
+    expect(inCam.s).toBeGreaterThan(full.s);
+    // view window at z=0 stays inside the course box
+    const hw = W / (2 * inCam.s);
+    expect(inCam.cx - hw).toBeGreaterThanOrEqual(b.minX - 1e-6);
+  });
+  it('converges to the target', () => {
+    let c = targetCam(h, 390, 700, 0, 0, 1);
+    const t = targetCam(h, 390, 700, h.tee.x, h.tee.y, 0);
+    for (let i = 0; i < 240; i++) c = stepCam(c, t, 1 / 60);
+    expect(Math.abs(c.s - t.s)).toBeLessThan(0.01);
   });
 });
 

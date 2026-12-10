@@ -4,9 +4,9 @@ import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
 import { theme } from '../../core/theme';
 import { pickHole } from './holes';
+import { INTRO_S, ROLL_Z, SETTLE_DELAY, stepCam, targetCam, type Cam } from './camera';
 import { DT, createWorld, shoot, stepWorld, type World } from './physics';
 import {
-  computeView,
   drawBackground,
   drawBanner,
   drawHint,
@@ -42,6 +42,9 @@ const game: GameModule = {
     let finished = false;
     let banner = { text: '', sub: '', tone: 'good' as 'good' | 'bad' };
     let acc = 0;
+    let introT = 0;
+    let restAge = 0;
+    let cam: Cam = targetCam(hole, stage.width, stage.height, hole.tee.x, hole.tee.y, 1);
     let sfxCooldown = 0;
     let hintAlpha = 1;
     let everShot = false;
@@ -53,7 +56,7 @@ const game: GameModule = {
     const pushHud = () => ctx.onHud({ score: strokesText(strokes), status: `Par ${hole.par}` });
     pushHud();
 
-    const canAim = () => phase === 'play' && !world.moving && !world.sunk && !shotInFlight;
+    const canAim = () => introT >= INTRO_S && phase === 'play' && !world.moving && !world.sunk && !shotInFlight;
 
     const confetti = (x: number, y: number, n: number) => {
       for (let i = 0; i < n; i++) {
@@ -173,6 +176,7 @@ const game: GameModule = {
       const W = stage.width;
       const H = stage.height;
       fx.time += dt;
+      introT += dt;
       phaseT += dt;
 
       // physics
@@ -225,12 +229,27 @@ const game: GameModule = {
         fx.aim = Math.hypot(dx, dy) >= CANCEL_PX ? { angle: Math.atan2(-dy, -dx), power: dragPower() } : null;
       } else fx.aim = null;
 
+      // camera: overview intro, zoom out with pull, wide while rolling, ease in at rest
+      if (!world.moving && !shotInFlight) restAge += dt;
+      else restAge = 0;
+      let z = 0;
+      let fxp = world.x;
+      let fyp = world.y;
+      if (introT < INTRO_S) z = 1;
+      else if (phase !== 'play') {
+        z = 0.45;
+        fxp = hole.cup.x;
+        fyp = hole.cup.y;
+      } else if (drag.active && canAim()) z = dragPower();
+      else if (world.moving || shotInFlight) z = ROLL_Z;
+      else if (restAge < SETTLE_DELAY) z = ROLL_Z;
+      cam = stepCam(cam, targetCam(hole, W, H, fxp, fyp, z), dt);
+
       // draw
       drawBackground(g, W, H);
-      const view = computeView(W, H);
-      drawHole(g, world, view, 0, fx);
+      drawHole(g, world, cam, W, H, fx);
       if (fx.aim) drawPowerBar(g, W, H, fx.aim.power);
-      else if (phase === 'play') drawHint(g, W, H, 'Drag back anywhere to aim, release to putt', hintAlpha);
+      else if (phase === 'play' && introT >= INTRO_S) drawHint(g, W, H, 'Drag back anywhere to aim, release to putt', hintAlpha);
       if (phase === 'banner' || phase === 'done') drawBanner(g, W, H, banner.text, banner.sub, phaseT, banner.tone);
     });
 

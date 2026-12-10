@@ -4,8 +4,6 @@
  */
 import { mulberry32, pick } from '../../core/seed';
 
-export const LOGICAL_W = 400;
-export const LOGICAL_H = 700;
 
 export interface Vec {
   x: number;
@@ -34,8 +32,7 @@ export interface Slope extends Rect {
   ay: number;
 }
 /** Rectangle whose centre oscillates sinusoidally around (x, y) by +/-(dx, dy). */
-export interface SlideMover {
-  kind: 'slide';
+export interface Mover {
   x: number;
   y: number;
   w: number;
@@ -45,17 +42,14 @@ export interface SlideMover {
   period: number;
   phase: number;
 }
-/** Bar rotating around (x, y). period is seconds per revolution (negative = counter-clockwise). */
-export interface SpinMover {
-  kind: 'spin';
+/** Solid yellow gear: a disc that spins (period seconds per turn, negative = counter-clockwise). */
+export interface Gear {
   x: number;
   y: number;
-  len: number;
-  thick: number;
+  r: number;
   period: number;
   phase: number;
 }
-export type Mover = SlideMover | SpinMover;
 
 export interface Hole {
   id: string;
@@ -64,8 +58,12 @@ export interface Hole {
   boundary: Vec[];
   tee: Vec;
   cup: Vec;
+  /** Thin angled wall pieces (sticks). */
   walls: Wall[];
   blocks: Rect[];
+  /** Solid convex polygons (squares, triangles, rotated). */
+  solids: Vec[][];
+  gears: Gear[];
   bumpers: Bumper[];
   sand: Rect[];
   slopes: Slope[];
@@ -77,141 +75,174 @@ const poly = (...pts: number[]): Vec[] => {
   for (let i = 0; i < pts.length; i += 2) out.push({ x: pts[i], y: pts[i + 1] });
   return out;
 };
-const box = (x1: number, y1: number, x2: number, y2: number): Vec[] => poly(x1, y1, x2, y1, x2, y2, x1, y2);
-const wall = (x1: number, y1: number, x2: number, y2: number): Wall => ({ x1, y1, x2, y2 });
 
 function hole(h: Partial<Hole> & Pick<Hole, 'id' | 'name' | 'par' | 'boundary' | 'tee' | 'cup'>): Hole {
-  return { walls: [], blocks: [], bumpers: [], sand: [], slopes: [], ...h };
+  return { walls: [], blocks: [], solids: [], gears: [], bumpers: [], sand: [], slopes: [], ...h };
+}
+
+const rotPts = (cx: number, cy: number, pts: [number, number][], deg: number): Vec[] => {
+  const a = (deg * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return pts.map(([x, y]) => ({ x: cx + x * c - y * s, y: cy + x * s + y * c }));
+};
+/** Square of side `s` centred at (cx, cy), rotated `deg`. */
+export const sq = (cx: number, cy: number, s: number, deg = 0): Vec[] =>
+  rotPts(cx, cy, [[-s / 2, -s / 2], [s / 2, -s / 2], [s / 2, s / 2], [-s / 2, s / 2]], deg);
+/** Triangle with circumradius `r` centred at (cx, cy), rotated `deg`. */
+export const tri = (cx: number, cy: number, r: number, deg = 0): Vec[] =>
+  rotPts(cx, cy, [[0, -r], [r * 0.866, r * 0.5], [-r * 0.866, r * 0.5]], deg);
+/** Thin stick of length `len` centred at (cx, cy) at angle `deg`. */
+export const stick = (cx: number, cy: number, len: number, deg: number): Wall => {
+  const a = (deg * Math.PI) / 180;
+  const hx = (Math.cos(a) * len) / 2;
+  const hy = (Math.sin(a) * len) / 2;
+  return { x1: cx - hx, y1: cy - hy, x2: cx + hx, y2: cy + hy };
+};
+
+/** Bounding box of a hole's boundary. */
+export function holeBounds(h: Hole) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of h.boundary) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX, minY, maxX, maxY };
 }
 
 export const HOLES: Hole[] = [
-  // ---- Par 4 ----
+  // ---------------- Par 4 ----------------
   hole({
-    id: 'p4-switchback',
-    name: 'Switchback',
+    id: 'p4-notch-row',
+    name: 'Notch Row',
     par: 4,
-    boundary: box(50, 60, 350, 640),
-    tee: { x: 100, y: 590 },
-    cup: { x: 300, y: 130 },
-    walls: [wall(50, 470, 270, 470), wall(130, 300, 350, 300)],
-    sand: [{ x: 50, y: 190, w: 110, h: 110 }],
-    bumpers: [{ x: 220, y: 200, r: 14 }],
+    boundary: poly(200, 40, 330, 40, 360, 70, 360, 120, 320, 120, 320, 340, 180, 340, 180, 480, 240, 480, 240, 620, 70, 620, 40, 590, 40, 480, 100, 480, 100, 340, 40, 340, 40, 220, 240, 220, 240, 120, 200, 120),
+    tee: { x: 90, y: 570 },
+    cup: { x: 290, y: 85 },
+    solids: [sq(110, 285, 22, 45)],
+    walls: [stick(205, 275, 46, 70)],
+    sand: [{ x: 150, y: 500, w: 90, h: 120 }],
+    slopes: [{ x: 240, y: 130, w: 80, h: 80, ax: 0, ay: 70 }],
   }),
   hole({
-    id: 'p4-dogleg',
-    name: 'Dogleg Right',
+    id: 'p4-zed-hall',
+    name: 'Zed Hall',
     par: 4,
-    boundary: poly(60, 650, 180, 650, 180, 330, 340, 330, 340, 80, 60, 80),
-    tee: { x: 120, y: 600 },
-    cup: { x: 300, y: 135 },
-    sand: [{ x: 250, y: 250, w: 90, h: 80 }],
-    bumpers: [{ x: 230, y: 200, r: 16 }],
-  }),
-  hole({
-    id: 'p4-slope-run',
-    name: 'Slope Run',
-    par: 4,
-    boundary: box(120, 50, 280, 650),
-    tee: { x: 170, y: 610 },
+    boundary: poly(100, 40, 330, 40, 360, 70, 360, 400, 120, 400, 120, 560, 200, 560, 200, 680, 70, 680, 40, 650, 40, 320, 280, 320, 280, 160, 100, 160),
+    tee: { x: 110, y: 625 },
     cup: { x: 150, y: 100 },
-    walls: [wall(120, 300, 210, 300), wall(190, 190, 280, 190)],
-    slopes: [{ x: 120, y: 350, w: 160, h: 150, ax: 100, ay: 0 }],
-    sand: [{ x: 230, y: 350, w: 50, h: 150 }],
+    gears: [{ x: 235, y: 100, r: 22, period: 3, phase: 0 }],
+    slopes: [{ x: 280, y: 180, w: 80, h: 100, ax: 0, ay: 90 }],
+    solids: [tri(170, 625, 18, 0)],
+    walls: [stick(220, 335, 36, 90)],
   }),
   hole({
-    id: 'p4-windmill-run',
-    name: 'Windmill Run',
+    id: 'p4-crossroads',
+    name: 'Crossroads',
     par: 4,
-    boundary: box(80, 50, 320, 650),
-    tee: { x: 200, y: 600 },
-    cup: { x: 130, y: 110 },
-    walls: [wall(80, 300, 240, 300)],
-    mover: { kind: 'spin', x: 200, y: 470, len: 140, thick: 12, period: 4, phase: 0 },
+    boundary: poly(150, 40, 250, 40, 280, 70, 280, 140, 240, 140, 240, 300, 360, 300, 360, 380, 240, 380, 240, 540, 300, 540, 300, 630, 270, 660, 130, 660, 100, 630, 100, 540, 160, 540, 160, 380, 40, 380, 40, 300, 160, 300, 160, 140, 120, 140, 120, 70),
+    tee: { x: 200, y: 610 },
+    cup: { x: 320, y: 340 },
+    solids: [sq(185, 470, 24, 30), tri(200, 215, 18, 0)],
+    sand: [{ x: 40, y: 300, w: 80, h: 80 }],
+    walls: [stick(200, 95, 40, 0)],
   }),
   hole({
-    id: 'p4-slider-alley',
-    name: 'Slider Alley',
+    id: 'p4-boot-camp',
+    name: 'Boot Camp',
     par: 4,
-    boundary: box(100, 50, 300, 650),
-    tee: { x: 250, y: 600 },
-    cup: { x: 150, y: 100 },
-    walls: [wall(100, 330, 210, 330)],
-    sand: [{ x: 100, y: 540, w: 100, h: 110 }],
-    bumpers: [{ x: 230, y: 200, r: 14 }],
-    mover: { kind: 'slide', x: 200, y: 450, w: 80, h: 8, dx: 55, dy: 0, period: 3, phase: 0 },
-  }),
-  // ---- Par 5 ----
-  hole({
-    id: 'p5-grand-zigzag',
-    name: 'Grand Zigzag',
-    par: 5,
-    boundary: box(60, 40, 340, 660),
-    tee: { x: 110, y: 605 },
-    cup: { x: 250, y: 105 },
-    walls: [wall(60, 540, 255, 540), wall(145, 420, 340, 420), wall(60, 300, 255, 300), wall(145, 180, 340, 180)],
-    sand: [{ x: 200, y: 430, w: 140, h: 110 }],
+    boundary: poly(80, 60, 180, 60, 180, 490, 210, 520, 360, 520, 360, 600, 320, 640, 40, 640, 40, 100),
+    tee: { x: 310, y: 570 },
+    cup: { x: 110, y: 110 },
+    slopes: [{ x: 40, y: 300, w: 140, h: 90, ax: 0, ay: 80 }],
+    sand: [{ x: 200, y: 530, w: 80, h: 110 }],
+    solids: [tri(110, 450, 22, 20)],
+    mover: { x: 110, y: 220, w: 60, h: 8, dx: 35, dy: 0, period: 3, phase: 0 },
   }),
   hole({
-    id: 'p5-hourglass',
-    name: 'Hourglass',
-    par: 5,
-    boundary: poly(50, 660, 350, 660, 350, 520, 240, 410, 240, 330, 350, 220, 350, 50, 50, 50, 50, 220, 160, 330, 160, 410, 50, 520),
-    tee: { x: 100, y: 610 },
-    cup: { x: 300, y: 100 },
-    sand: [{ x: 260, y: 580, w: 90, h: 80 }],
-    bumpers: [{ x: 120, y: 555, r: 14 }],
-    mover: { kind: 'spin', x: 200, y: 150, len: 110, thick: 10, period: 3.5, phase: 0.5 },
-  }),
-  hole({
-    id: 'p5-fortress',
-    name: 'Fortress Siege',
-    par: 5,
-    boundary: box(60, 40, 340, 660),
-    tee: { x: 100, y: 625 },
-    cup: { x: 200, y: 110 },
-    walls: [wall(150, 40, 150, 200), wall(250, 40, 250, 200), wall(60, 430, 250, 430)],
-    bumpers: [
-      { x: 95, y: 250, r: 14 },
-      { x: 305, y: 250, r: 14 },
+    id: 'p4-courtyard',
+    name: 'Courtyard',
+    par: 4,
+    boundary: poly(80, 100, 320, 100, 360, 140, 360, 520, 320, 560, 80, 560, 40, 520, 40, 140),
+    tee: { x: 90, y: 515 },
+    cup: { x: 310, y: 150 },
+    blocks: [{ x: 130, y: 240, w: 140, h: 160 }],
+    gears: [
+      { x: 200, y: 170, r: 22, period: 3.2, phase: 0 },
+      { x: 315, y: 330, r: 18, period: -3, phase: 0 },
     ],
-    slopes: [{ x: 60, y: 500, w: 280, h: 100, ax: 0, ay: 70 }],
-    mover: { kind: 'spin', x: 200, y: 330, len: 100, thick: 10, period: -3.5, phase: 1 },
+    slopes: [{ x: 40, y: 400, w: 110, h: 100, ax: 0, ay: -70 }],
+    sand: [{ x: 160, y: 470, w: 120, h: 90 }],
+    solids: [tri(85, 330, 16, 0)],
+    walls: [stick(255, 135, 70, 90), stick(322, 208, 70, 0)],
+  }),
+  // ---------------- Par 5 ----------------
+  hole({
+    id: 'p5-long-snake',
+    name: 'Long Snake',
+    par: 5,
+    boundary: poly(70, 660, 360, 660, 360, 330, 120, 330, 120, 200, 360, 200, 360, 130, 330, 100, 40, 100, 40, 430, 290, 430, 290, 560, 40, 560, 40, 630),
+    tee: { x: 90, y: 610 },
+    cup: { x: 310, y: 150 },
+    gears: [{ x: 210, y: 380, r: 14, period: 3, phase: 0 }],
+    slopes: [{ x: 200, y: 100, w: 100, h: 100, ax: 80, ay: 0 }],
+    sand: [{ x: 150, y: 560, w: 90, h: 100 }],
+    walls: [stick(325, 495, 30, 60)],
   }),
   hole({
-    id: 'p5-island',
-    name: 'Island Green',
+    id: 'p5-pocket-pool',
+    name: 'Pocket Pool',
     par: 5,
-    boundary: box(50, 40, 350, 660),
-    tee: { x: 100, y: 600 },
-    cup: { x: 200, y: 150 },
-    walls: [
-      wall(130, 80, 270, 80),
-      wall(130, 80, 130, 230),
-      wall(270, 80, 270, 230),
-      wall(130, 230, 160, 230),
-      wall(240, 230, 270, 230),
-      wall(50, 500, 250, 500),
-    ],
-    sand: [
-      { x: 50, y: 40, w: 80, h: 260 },
-      { x: 270, y: 40, w: 80, h: 260 },
-      { x: 130, y: 235, w: 140, h: 65 },
-      { x: 250, y: 550, w: 100, h: 110 },
-    ],
-    bumpers: [
-      { x: 110, y: 380, r: 16 },
-      { x: 290, y: 380, r: 16 },
-    ],
+    boundary: poly(120, 70, 150, 40, 250, 40, 280, 70, 280, 280, 360, 280, 360, 380, 280, 380, 280, 520, 360, 520, 360, 630, 280, 630, 250, 660, 150, 660, 120, 630, 120, 500, 40, 500, 40, 400, 120, 400, 120, 250, 40, 250, 40, 150, 120, 150),
+    tee: { x: 200, y: 610 },
+    cup: { x: 70, y: 200 },
+    gears: [{ x: 200, y: 330, r: 26, period: 3.5, phase: 0 }],
+    solids: [tri(160, 520, 18, 0), sq(240, 200, 20, 45)],
+    walls: [stick(200, 110, 40, 0)],
+    slopes: [{ x: 120, y: 440, w: 160, h: 60, ax: 70, ay: 0 }],
   }),
   hole({
-    id: 'p5-serpentine',
-    name: 'Serpentine',
+    id: 'p5-twin-rooms',
+    name: 'Twin Rooms',
     par: 5,
-    boundary: poly(50, 650, 350, 650, 350, 360, 150, 360, 150, 260, 350, 260, 350, 150, 50, 150, 50, 470, 250, 470, 250, 540, 50, 540),
-    tee: { x: 90, y: 595 },
-    cup: { x: 310, y: 205 },
-    sand: [{ x: 50, y: 150, w: 90, h: 110 }],
-    mover: { kind: 'spin', x: 200, y: 415, len: 80, thick: 10, period: 3, phase: 0 },
+    boundary: poly(200, 40, 360, 40, 360, 120, 340, 120, 340, 200, 360, 200, 360, 380, 230, 380, 230, 440, 340, 440, 340, 630, 310, 660, 90, 660, 60, 630, 60, 440, 170, 440, 170, 380, 40, 380, 40, 240, 80, 200, 290, 200, 290, 120, 200, 120),
+    tee: { x: 200, y: 610 },
+    cup: { x: 275, y: 80 },
+    gears: [{ x: 200, y: 520, r: 22, period: 3, phase: 0 }],
+    solids: [tri(120, 300, 22, 0), sq(260, 290, 22, 30)],
+    walls: [stick(160, 250, 40, 20)],
+    sand: [{ x: 60, y: 520, w: 80, h: 140 }],
+  }),
+  hole({
+    id: 'p5-gear-garden',
+    name: 'Gear Garden',
+    par: 5,
+    boundary: poly(120, 40, 280, 40, 360, 120, 360, 360, 300, 420, 300, 520, 360, 580, 360, 660, 40, 660, 40, 580, 100, 520, 100, 420, 40, 360, 40, 120),
+    tee: { x: 200, y: 610 },
+    cup: { x: 200, y: 95 },
+    gears: [
+      { x: 150, y: 260, r: 24, period: 3, phase: 0 },
+      { x: 250, y: 260, r: 24, period: -3, phase: 1 },
+      { x: 200, y: 470, r: 20, period: 4, phase: 0 },
+    ],
+    slopes: [{ x: 40, y: 580, w: 320, h: 60, ax: 0, ay: -50 }],
+  }),
+  hole({
+    id: 'p5-stairs',
+    name: 'Stairs',
+    par: 5,
+    boundary: poly(40, 660, 40, 580, 100, 580, 100, 460, 160, 460, 160, 340, 220, 340, 220, 220, 280, 220, 280, 40, 360, 40, 390, 70, 390, 220, 330, 220, 330, 340, 270, 340, 270, 460, 210, 460, 210, 580, 150, 580, 150, 660),
+    tee: { x: 95, y: 625 },
+    cup: { x: 335, y: 120 },
+    gears: [{ x: 215, y: 400, r: 16, period: 3, phase: 0 }],
+    slopes: [{ x: 100, y: 500, w: 110, h: 60, ax: 0, ay: 70 }],
+    solids: [sq(250, 280, 20, 45), tri(300, 170, 16, 0)],
+    walls: [stick(190, 600, 30, 80)],
   }),
 ];
 

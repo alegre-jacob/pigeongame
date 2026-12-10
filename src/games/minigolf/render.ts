@@ -1,20 +1,9 @@
 import { roundRect, theme } from '../../core/theme';
-import { LOGICAL_H, LOGICAL_W, type Hole } from './holes';
-import { BALL_R, CUP_R, WALL_R, type World } from './physics';
+import { holeBounds, type Hole } from './holes';
+import type { Cam } from './camera';
+import { BALL_R, CUP_R, STICK_R, SLIDE_R, gearAngle, type World } from './physics';
 
 const C = theme.color;
-
-export interface View {
-  scale: number;
-  ox: number;
-  oy: number;
-}
-
-export function computeView(W: number, H: number): View {
-  const pad = 6;
-  const scale = Math.min((W - pad * 2) / LOGICAL_W, (H - pad * 2) / LOGICAL_H);
-  return { scale, ox: (W - LOGICAL_W * scale) / 2, oy: (H - LOGICAL_H * scale) / 2 };
-}
 
 export interface Particle {
   x: number;
@@ -57,12 +46,14 @@ export function powerColor(p: number): string {
   return p < 0.5 ? mix(C.grass, C.sun, p / 0.5) : mix(C.sun, C.coral, (p - 0.5) / 0.5);
 }
 
+/** Soft desaturated tint behind the course. */
+export const BG = '#D9E3E6';
+const BORDER = '#FFFFFF';
+const BORDER_EDGE = '#B9C7CC';
+
 export function drawBackground(g: CanvasRenderingContext2D, W: number, H: number) {
-  g.fillStyle = C.bg;
+  g.fillStyle = BG;
   g.fillRect(0, 0, W, H);
-  // faint dotted paper texture
-  g.fillStyle = 'rgba(31,37,68,0.05)';
-  for (let y = 12; y < H; y += 28) for (let x = ((y / 28) % 2) * 14 + 8; x < W; x += 28) g.fillRect(x, y, 2, 2);
 }
 
 function polyPath(g: CanvasRenderingContext2D, pts: { x: number; y: number }[], dy = 0) {
@@ -71,26 +62,12 @@ function polyPath(g: CanvasRenderingContext2D, pts: { x: number; y: number }[], 
   g.closePath();
 }
 
-function capsule(g: CanvasRenderingContext2D, ax: number, ay: number, bx: number, by: number, rad: number, color: string) {
-  g.lineCap = 'round';
-  g.lineJoin = 'round';
-  g.beginPath();
-  g.moveTo(ax, ay);
-  g.lineTo(bx, by);
-  g.strokeStyle = C.ink;
-  g.lineWidth = rad * 2;
-  g.stroke();
-  g.strokeStyle = color;
-  g.lineWidth = rad * 2 - 4;
-  g.stroke();
-}
-
 function chevrons(g: CanvasRenderingContext2D, r: { x: number; y: number; w: number; h: number; ax: number; ay: number }, t: number) {
   g.save();
   g.beginPath();
   g.rect(r.x, r.y, r.w, r.h);
   g.clip();
-  g.fillStyle = 'rgba(255,255,255,0.07)';
+  g.fillStyle = 'rgba(20,80,40,0.22)';
   g.fillRect(r.x, r.y, r.w, r.h);
   g.translate(r.x + r.w / 2, r.y + r.h / 2);
   g.rotate(Math.atan2(r.ay, r.ax));
@@ -133,17 +110,86 @@ function drawBall(g: CanvasRenderingContext2D, x: number, y: number, s = 1) {
   g.fill();
 }
 
-/** Draw one hole (and its ball, aim guide, particles) in logical space. */
-export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offsetX: number, fx: Fx) {
-  const h: Hole = w.hole;
-  g.save();
-  g.translate(view.ox + offsetX, view.oy);
-  g.scale(view.scale, view.scale);
-
-  // hard drop shadow, straight down
-  polyPath(g, h.boundary, 8);
+function fillSolid(g: CanvasRenderingContext2D, pts: { x: number; y: number }[]) {
+  polyPath(g, pts, 4);
   g.fillStyle = 'rgba(31,37,68,0.22)';
   g.fill();
+  polyPath(g, pts);
+  g.fillStyle = BORDER;
+  g.fill();
+  g.lineJoin = 'round';
+  g.lineWidth = 2;
+  g.strokeStyle = BORDER_EDGE;
+  g.stroke();
+}
+
+function drawGear(g: CanvasRenderingContext2D, x: number, y: number, r: number, angle: number) {
+  g.fillStyle = 'rgba(31,37,68,0.25)';
+  g.beginPath();
+  g.arc(x, y + 5, r, 0, Math.PI * 2);
+  g.fill();
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fillStyle = C.sun;
+  g.fill();
+  g.save();
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.clip();
+  g.translate(x, y);
+  g.rotate(angle);
+  g.fillStyle = '#E8A21A';
+  const n = 6;
+  for (let i = 0; i < n; i++) {
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.arc(0, 0, r * 1.1, (i * 2 * Math.PI) / n, ((i * 2 + 1) * Math.PI) / n);
+    g.closePath();
+    g.fill();
+  }
+  g.restore();
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.lineWidth = 3;
+  g.strokeStyle = C.ink;
+  g.stroke();
+  g.beginPath();
+  g.arc(x, y, r * 0.25, 0, Math.PI * 2);
+  g.fillStyle = '#fff';
+  g.fill();
+  g.lineWidth = 2;
+  g.stroke();
+}
+
+/** Draw one hole (and its ball, aim guide, particles) through camera `cam`. */
+export function drawHole(g: CanvasRenderingContext2D, w: World, cam: Cam, W: number, H: number, fx: Fx) {
+  const h: Hole = w.hole;
+  const bb = holeBounds(h);
+  g.save();
+  g.translate(W / 2, H / 2);
+  g.scale(cam.s, cam.s);
+  g.translate(-cam.cx, -cam.cy);
+  g.lineJoin = 'round';
+
+  // drop shadow, straight down
+  g.save();
+  g.translate(0, 8);
+  polyPath(g, h.boundary);
+  g.fillStyle = 'rgba(31,37,68,0.2)';
+  g.fill();
+  g.lineWidth = 16;
+  g.strokeStyle = 'rgba(31,37,68,0.2)';
+  g.stroke();
+  g.restore();
+
+  // light border (outer half of a thick stroke; the grass covers the inner half)
+  polyPath(g, h.boundary);
+  g.lineWidth = 19;
+  g.strokeStyle = BORDER_EDGE;
+  g.stroke();
+  g.lineWidth = 16;
+  g.strokeStyle = BORDER;
+  g.stroke();
 
   // grass
   polyPath(g, h.boundary);
@@ -152,9 +198,8 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offs
   g.save();
   polyPath(g, h.boundary);
   g.clip();
-  g.fillStyle = 'rgba(62,158,80,0.35)';
-  for (let y = 0, i = 0; y < LOGICAL_H; y += 45, i++) if (i % 2) g.fillRect(0, y, LOGICAL_W, 45);
-  // sand
+  g.fillStyle = 'rgba(62,158,80,0.3)';
+  for (let y = Math.floor(bb.minY / 45) * 45, i = 0; y < bb.maxY; y += 45, i++) if (i % 2) g.fillRect(bb.minX - 20, y, bb.maxX - bb.minX + 40, 45);
   for (const s of h.sand) {
     g.fillStyle = C.sand;
     g.fillRect(s.x, s.y, s.w, s.h);
@@ -165,11 +210,6 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offs
         g.arc(xx, yy, 1.4, 0, Math.PI * 2);
         g.fill();
       }
-    g.strokeStyle = 'rgba(31,37,68,0.35)';
-    g.lineWidth = 2;
-    g.setLineDash([6, 5]);
-    g.strokeRect(s.x + 1, s.y + 1, s.w - 2, s.h - 2);
-    g.setLineDash([]);
   }
   for (const s of h.slopes) chevrons(g, s, fx.time);
   g.restore();
@@ -196,48 +236,40 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offs
   g.fillStyle = '#0f1330';
   g.fill();
 
-  // walls: ink pass then wood pass
-  const caps: [number, number, number, number][] = [];
-  const b = h.boundary;
-  for (let i = 0; i < b.length; i++) caps.push([b[i].x, b[i].y, b[(i + 1) % b.length].x, b[(i + 1) % b.length].y]);
-  for (const wl of h.walls) caps.push([wl.x1, wl.y1, wl.x2, wl.y2]);
+  // solids: blocks, squares, triangles (border colour)
+  for (const b of h.blocks)
+    fillSolid(g, [
+      { x: b.x, y: b.y },
+      { x: b.x + b.w, y: b.y },
+      { x: b.x + b.w, y: b.y + b.h },
+      { x: b.x, y: b.y + b.h },
+    ]);
+  for (const p of h.solids) fillSolid(g, p);
+
+  // sticks
   g.lineCap = 'round';
-  g.lineJoin = 'round';
-  g.strokeStyle = C.ink;
-  g.lineWidth = WALL_R * 2;
-  for (const c of caps) {
+  for (const wl of h.walls) {
     g.beginPath();
-    g.moveTo(c[0], c[1]);
-    g.lineTo(c[2], c[3]);
+    g.moveTo(wl.x1, wl.y1 + 4);
+    g.lineTo(wl.x2, wl.y2 + 4);
+    g.strokeStyle = 'rgba(31,37,68,0.22)';
+    g.lineWidth = STICK_R * 2;
     g.stroke();
-  }
-  for (const bl of h.blocks) {
-    roundRect(g, bl.x - WALL_R, bl.y - WALL_R, bl.w + WALL_R * 2, bl.h + WALL_R * 2, WALL_R);
-    g.fillStyle = C.ink;
-    g.fill();
-  }
-  g.strokeStyle = C.wood;
-  g.lineWidth = WALL_R * 2 - 4;
-  for (const c of caps) {
     g.beginPath();
-    g.moveTo(c[0], c[1]);
-    g.lineTo(c[2], c[3]);
+    g.moveTo(wl.x1, wl.y1);
+    g.lineTo(wl.x2, wl.y2);
+    g.strokeStyle = BORDER_EDGE;
+    g.lineWidth = STICK_R * 2 + 2;
     g.stroke();
-  }
-  for (const bl of h.blocks) {
-    roundRect(g, bl.x - WALL_R + 2, bl.y - WALL_R + 2, bl.w + WALL_R * 2 - 4, bl.h + WALL_R * 2 - 4, WALL_R - 2);
-    g.fillStyle = C.wood;
-    g.fill();
+    g.strokeStyle = BORDER;
+    g.lineWidth = STICK_R * 2;
+    g.stroke();
   }
 
   // bumpers
   h.bumpers.forEach((bm, i) => {
     const pop = fx.pop[i] ?? 0;
     const s = 1 + pop * 0.18;
-    g.fillStyle = 'rgba(31,37,68,0.25)';
-    g.beginPath();
-    g.ellipse(bm.x, bm.y + 5, bm.r * s, bm.r * 0.8 * s, 0, 0, Math.PI * 2);
-    g.fill();
     g.beginPath();
     g.arc(bm.x, bm.y, bm.r * s, 0, Math.PI * 2);
     g.fillStyle = pop > 0.1 ? C.sun : C.coral;
@@ -245,51 +277,26 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offs
     g.lineWidth = 3;
     g.strokeStyle = C.ink;
     g.stroke();
-    g.beginPath();
-    g.arc(bm.x, bm.y, bm.r * 0.55 * s, 0, Math.PI * 2);
-    g.fillStyle = '#fff';
-    g.globalAlpha = 0.85;
-    g.fill();
-    g.globalAlpha = 1;
-    g.lineWidth = 2;
-    g.stroke();
   });
 
-  // moving obstacle
+  // slider
   if (h.mover && w.mover) {
     const m = h.mover;
-    const mg = w.mover;
-    if (m.kind === 'slide') {
-      const x = mg.cx - m.w / 2;
-      const y = mg.cy - m.h / 2;
-      g.fillStyle = 'rgba(31,37,68,0.2)';
-      roundRect(g, x - WALL_R, y - WALL_R + 6, m.w + WALL_R * 2, m.h + WALL_R * 2, WALL_R);
-      g.fill();
-      roundRect(g, x - WALL_R, y - WALL_R, m.w + WALL_R * 2, m.h + WALL_R * 2, WALL_R);
-      g.fillStyle = C.ink;
-      g.fill();
-      roundRect(g, x - WALL_R + 2, y - WALL_R + 2, m.w + WALL_R * 2 - 4, m.h + WALL_R * 2 - 4, WALL_R - 2);
-      g.fillStyle = C.sun;
-      g.fill();
-    } else {
-      const hx = (Math.cos(mg.angle) * m.len) / 2;
-      const hy = (Math.sin(mg.angle) * m.len) / 2;
-      const rad = m.thick / 2 + 2;
-      g.save();
-      g.translate(0, 6);
-      g.globalAlpha = 0.2;
-      capsule(g, mg.cx - hx, mg.cy - hy, mg.cx + hx, mg.cy + hy, rad, C.ink);
-      g.restore();
-      capsule(g, mg.cx - hx, mg.cy - hy, mg.cx + hx, mg.cy + hy, rad, C.sun);
-      g.beginPath();
-      g.arc(m.x, m.y, rad + 3, 0, Math.PI * 2);
-      g.fillStyle = C.teal;
-      g.fill();
-      g.lineWidth = 3;
-      g.strokeStyle = C.ink;
-      g.stroke();
-    }
+    const x = w.mover.cx - m.w / 2;
+    const y = w.mover.cy - m.h / 2;
+    g.fillStyle = 'rgba(31,37,68,0.22)';
+    roundRect(g, x - SLIDE_R, y - SLIDE_R + 5, m.w + SLIDE_R * 2, m.h + SLIDE_R * 2, 4);
+    g.fill();
+    roundRect(g, x - SLIDE_R - 1, y - SLIDE_R - 1, m.w + SLIDE_R * 2 + 2, m.h + SLIDE_R * 2 + 2, 5);
+    g.fillStyle = C.teal;
+    g.fill();
+    g.lineWidth = 2.5;
+    g.strokeStyle = C.ink;
+    g.stroke();
   }
+
+  // gears
+  for (const gr of h.gears) drawGear(g, gr.x, gr.y, gr.r, gearAngle(gr.period, gr.phase, w.time));
 
   // flag
   const wave = Math.sin(fx.time * 5) * 2;
@@ -310,7 +317,6 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offs
   g.fillStyle = C.coral;
   g.fill();
   g.lineWidth = 2;
-  g.lineJoin = 'round';
   g.stroke();
 
   // aim guide
@@ -329,10 +335,8 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offs
       g.strokeStyle = C.ink;
       g.stroke();
     }
-    const tx = w.x + dx * (len + 4);
-    const ty = w.y + dy * (len + 4);
     g.save();
-    g.translate(tx, ty);
+    g.translate(w.x + dx * (len + 4), w.y + dy * (len + 4));
     g.rotate(angle);
     g.beginPath();
     g.moveTo(9, 0);
@@ -342,11 +346,9 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offs
     g.fillStyle = col;
     g.fill();
     g.lineWidth = 2;
-    g.lineJoin = 'round';
     g.strokeStyle = C.ink;
     g.stroke();
     g.restore();
-    // power ring
     g.beginPath();
     g.arc(w.x, w.y, 15, 0, Math.PI * 2);
     g.strokeStyle = 'rgba(31,37,68,0.18)';
@@ -364,14 +366,11 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, view: View, offs
   if (fx.sink !== null) {
     const t = Math.min(1, fx.sink);
     const e = t * t;
-    const x = w.x + (h.cup.x - w.x) * e;
-    const y = w.y + (h.cup.y - w.y) * e;
-    if (t < 1) drawBall(g, x, y, 1 - 0.65 * e);
+    if (t < 1) drawBall(g, w.x + (h.cup.x - w.x) * e, w.y + (h.cup.y - w.y) * e, 1 - 0.65 * e);
   } else {
     drawBall(g, w.x, w.y);
   }
 
-  // confetti
   for (const p of fx.particles) {
     g.save();
     g.translate(p.x, p.y);
