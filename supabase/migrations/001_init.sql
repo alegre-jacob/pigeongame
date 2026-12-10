@@ -10,7 +10,7 @@ create table if not exists public.games (
 insert into public.games (id, higher_is_better, min_score, max_score) values
   ('wordhunt',   true,  0, 200000),
   ('anagrams',   true,  0, 100000),
-  ('minigolf',   false, 3, 18),
+  ('minigolf',   false, 1, 10),
   ('archery',    true,  0, 90),
   ('basketball', true,  0, 200),
   ('darts',      true,  0, 540)

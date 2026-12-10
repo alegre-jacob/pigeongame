@@ -39,9 +39,9 @@ export const GAMES: GameMeta[] = [
     ready: true,
     higherIsBetter: false,
     emoji: '⛳',
-    howTo: 'Drag back from the ball to aim and set power, then let go. Fewest strokes over 3 holes wins.',
-    prior: { mean: 9, sd: 2.5 },
-    formatScore: (n) => `${fmt(n)} strokes`,
+    howTo: 'One long hole, par 4 or 5. Drag back from the ball to aim and set power, then let go. Fewest strokes wins.',
+    prior: { mean: 5.5, sd: 1.5 },
+    formatScore: (n) => `${fmt(n)} stroke${n === 1 ? '' : 's'}`,
     load: () => import('./minigolf').then((m) => m.default),
   },
   {
