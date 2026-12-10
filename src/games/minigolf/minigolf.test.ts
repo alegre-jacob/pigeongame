@@ -98,6 +98,34 @@ describe('physics', () => {
     expect(w.sunk).toBe(false);
   });
 
+  it('the cup is forgiving: a firm putt straight over it still drops', () => {
+    const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 200, y: 150 } };
+    const w = createWorld(h, { x: 200, y: 230 });
+    w.vx = 0; w.vy = -300; w.moving = true; // well above the old 170 capture speed
+    settle(w);
+    expect(w.sunk).toBe(true);
+  });
+
+  it('the cup pulls in a slow near-miss', () => {
+    const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 200, y: 150 } };
+    const w = createWorld(h, { x: 214, y: 220 }); // offset 14 > CUP_R sideways
+    w.vx = 0; w.vy = -150; w.moving = true;
+    settle(w);
+    expect(w.sunk).toBe(true);
+  });
+
+  it('dash pads accelerate the ball hard', () => {
+    const base: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 1000, y: 1000 } };
+    const padded: Hole = { ...base, slopes: [{ x: 150, y: 400, w: 100, h: 80, ax: 0, ay: -70 }] };
+    const a = createWorld(base, { x: 200, y: 600 });
+    const b = createWorld(padded, { x: 200, y: 600 });
+    shoot(a, -Math.PI / 2, 0.3);
+    shoot(b, -Math.PI / 2, 0.3);
+    settle(a);
+    settle(b);
+    expect(a.y - b.y).toBeGreaterThan(100); // pad carries the ball much further
+  });
+
   it('sand stops the ball sooner than grass', () => {
     const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], tee: { x: 200, y: 600 }, sand: [{ x: 150, y: 330, w: 100, h: 100 }] };
     const grass = createWorld({ ...h, sand: [] });

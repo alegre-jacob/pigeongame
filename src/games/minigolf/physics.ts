@@ -15,7 +15,12 @@ export const WALL_E = 0.8;
 export const BUMPER_E = 1.1;
 export const MAX_SPEED = 680;
 export const MAX_BALL_SPEED = 760;
-export const CUP_CAPTURE_SPEED = 170;
+export const CUP_CAPTURE_SPEED = 330;
+/** Slope/dash pads: authored ax/ay values are multiplied by this (units/s^2). */
+export const SLOPE_GAIN = 8;
+/** The cup gently pulls the ball in within this radius, so near-misses can drop. */
+export const CUP_PULL_R = CUP_R * 2.2;
+export const CUP_PULL_A = 900;
 const REST_V = 12;
 const MAX_SHOT_TIME = 25;
 
@@ -369,8 +374,19 @@ export function stepWorld(w: World) {
   let ay = 0;
   for (const s of h.slopes) {
     if (inRect(s, w.x, w.y)) {
-      ax += s.ax;
-      ay += s.ay;
+      ax += s.ax * SLOPE_GAIN;
+      ay += s.ay * SLOPE_GAIN;
+    }
+  }
+  // Cup pull: a funnel around the hole accelerates the ball toward its centre.
+  {
+    const pdx = h.cup.x - w.x;
+    const pdy = h.cup.y - w.y;
+    const pd = Math.hypot(pdx, pdy);
+    if (pd < CUP_PULL_R && pd > 0.001) {
+      const a = CUP_PULL_A * (1 - pd / CUP_PULL_R);
+      ax += (pdx / pd) * a;
+      ay += (pdy / pd) * a;
     }
   }
   w.vx += ax * DT;
