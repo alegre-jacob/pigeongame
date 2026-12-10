@@ -12,37 +12,59 @@ export const ENDS = 3;
 export const ARROWS_PER_END = 3;
 export const MAX_SCORE = ENDS * ARROWS_PER_END * 10;
 
-// ---- draw mechanics (CSS px of downward drag) ------------------------------
-/** Downward drag that gives a full draw. */
-export const FULL_DRAW_PX = 120;
-/** Releasing below this draw fraction cancels the shot (no arrow spent). */
-export const MIN_DRAW = 0.6;
-/** Once at full draw the bow stays latched until the finger rises above this fraction,
- *  which frees the vertical axis for fine aiming while holding full draw. */
-export const UNLATCH_FRACTION = 0.7;
-/** Reticle px moved per finger px. */
+// ---- hold-to-draw timing (seconds held) -----------------------------------------
+/** Time to auto-draw to full. Releasing earlier cancels (no arrow spent). */
+export const DRAW_SECS = 1.0;
+/** Time at full draw before the arrow auto-fires. */
+export const AIM_SECS = 3.5;
+/** Reticle px moved per finger/mouse px. */
 export const AIM_GAIN = 1.0;
 
 // ---- ballistics (tuned, see report) ------------------------------------------
-/** Target-units of drop per unit of (1 - draw) per 50m. Full draw => zero drop ("zeroed"). */
-export const DROP_K = 1.5;
-/** Target-units of drift per (mph * metre). 8 mph at 70m ~ 0.5 tu (ring 5/6). */
-export const WIND_K = 0.0009;
+/** Target-units of drift per (wind unit * metre). Displayed wind 4.0 at 70m ~ 0.5 tu (ring 5/6). Linear in the displayed number. */
+export const WIND_K = 0.0018;
+/** Reticle spawns this far from the bullseye (target radii) when full draw is reached. */
+export const START_MIN = 0.5;
+export const START_MAX = 1.2;
 /** Vertical wind component is damped (gusts mostly push sideways). */
 export const WIND_VERT = 0.5;
+
+// ---- laggy reticle (under-damped spring toward the finger target) ----------------
+/** Spring stiffness (omega^2, 1/s^2): omega ~ 4.7 rad/s. */
+export const SPRING_K = 22;
+/** Damping ratio: 0.6 gives ~9% overshoot, settling in roughly 1.5s. */
+export const SPRING_ZETA = 0.6;
+export interface SpringState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+/** Advance the reticle spring by dt toward `target` (sub-stepped for stability). */
+export function springStep(s: SpringState, target: Vec, dt: number): SpringState {
+  const n = Math.max(1, Math.ceil(dt / (1 / 120)));
+  const h = dt / n;
+  const c = 2 * SPRING_ZETA * Math.sqrt(SPRING_K);
+  let { x, y, vx, vy } = s;
+  for (let i = 0; i < n; i++) {
+    vx += (SPRING_K * (target.x - x) - c * vx) * h;
+    vy += (SPRING_K * (target.y - y) - c * vy) * h;
+    x += vx * h;
+    y += vy * h;
+  }
+  return { x, y, vx, vy };
+}
 
 // ---- sway -------------------------------------------------------------------
 export const SWAY_BASE = 0.015;
 export const SWAY_MAX = 0.17;
-/** Seconds at full draw until sway reaches its maximum. */
-export const SWAY_GROW_SECS = 5;
 
 // ---- scoring ---------------------------------------------------------------
 const EPS = 1e-9;
 
 export interface Wind {
-  /** Whole mph, 0..10. */
-  mph: number;
+  /** Displayed wind number, 0.0..5.0 in 0.1 steps. */
+  speed: number;
   /** Direction the wind blows TOWARD, radians, 0 = right, PI/2 = up (math convention). */
   angle: number;
 }
@@ -51,10 +73,13 @@ export interface SwaySeed {
   py: number;
   fx: number;
   fy: number;
+  /** Where the reticle appears at full draw (tu, y up). */
+  start: Vec;
 }
 export interface EndConfig {
   distance: number;
-  wind: Wind;
+  /** One wind per arrow (changes every shot). */
+  winds: Wind[];
   sway: SwaySeed[];
 }
 export interface Vec {
@@ -71,81 +96,86 @@ export function genConditions(seed: number): EndConfig[] {
     [13, 15], // 65..75
   ];
   const windRanges: [number, number][] = [
-    [1, 4],
-    [3, 7],
-    [6, 10],
+    [0.3, 2.0],
+    [1.0, 3.5],
+    [2.0, 5.0],
   ];
   const ends: EndConfig[] = [];
   for (let e = 0; e < ENDS; e++) {
     const distance = randInt(rng, distRanges[e][0], distRanges[e][1]) * 5;
-    const mph = randInt(rng, windRanges[e][0], windRanges[e][1]);
-    const angle = randRange(rng, 0, Math.PI * 2);
+    const winds: Wind[] = [];
     const sway: SwaySeed[] = [];
     for (let a = 0; a < ARROWS_PER_END; a++) {
+      winds.push({ speed: Math.round(randRange(rng, windRanges[e][0], windRanges[e][1]) * 10) / 10, angle: randRange(rng, 0, Math.PI * 2) });
+      const sr = randRange(rng, START_MIN, START_MAX);
+      const sa = randRange(rng, 0, Math.PI * 2);
       sway.push({
         px: randRange(rng, 0, Math.PI * 2),
         py: randRange(rng, 0, Math.PI * 2),
         fx: randRange(rng, 1.1, 1.6),
         fy: randRange(rng, 1.6, 2.3),
+        start: { x: sr * Math.cos(sa), y: sr * Math.sin(sa) },
       });
     }
-    ends.push({ distance, wind: { mph, angle }, sway });
+    ends.push({ distance, winds, sway });
   }
   return ends;
 }
 
-/** Map a finger drag (down distance) to draw fraction + latch state. */
-export function computeDraw(dy: number, wasLatched: boolean): { draw: number; latched: boolean } {
-  let latched = wasLatched;
-  if (!latched && dy >= FULL_DRAW_PX) latched = true;
-  else if (latched && dy < FULL_DRAW_PX * UNLATCH_FRACTION) latched = false;
-  const draw = latched ? 1 : Math.max(0, Math.min(1, dy / FULL_DRAW_PX));
-  return { draw, latched };
+export type HoldState = 'drawing' | 'aiming' | 'timeout';
+/** Where in the hold sequence we are, given seconds held. */
+export function holdState(held: number): HoldState {
+  if (held < DRAW_SECS) return 'drawing';
+  if (held < DRAW_SECS + AIM_SECS) return 'aiming';
+  return 'timeout';
+}
+/** 0..1 draw animation progress. */
+export function drawFrac(held: number): number {
+  return Math.max(0, Math.min(1, held / DRAW_SECS));
+}
+/** 0..1 fraction of the aim timer elapsed (0 at full draw, 1 at auto-fire). */
+export function aimElapsed(held: number): number {
+  return Math.max(0, Math.min(1, (held - DRAW_SECS) / AIM_SECS));
+}
+/** What releasing at this moment does. */
+export function releaseOutcome(held: number): 'cancel' | 'fire' {
+  return held >= DRAW_SECS ? 'fire' : 'cancel';
 }
 
 /**
- * Deterministic reticle sway (tu). `tDraw` = seconds since the draw began (phase),
- * `tFull` = seconds spent at full draw (amplitude grows with it).
+ * Deterministic reticle sway (tu). `t` = seconds held, `elapsed` = aimElapsed(held):
+ * amplitude ramps up as the timer runs out.
  */
-export function swayOffset(s: SwaySeed, tDraw: number, tFull: number): Vec {
-  const k = Math.min(1, Math.max(0, tFull) / SWAY_GROW_SECS);
+export function swayOffset(s: SwaySeed, t: number, elapsed: number): Vec {
+  const k = Math.min(1, Math.max(0, elapsed));
   const amp = SWAY_BASE + (SWAY_MAX - SWAY_BASE) * Math.pow(k, 1.4);
   return {
-    x: amp * Math.sin(s.fx * tDraw + s.px),
-    y: amp * Math.sin(s.fy * tDraw + s.py),
+    x: amp * Math.sin(s.fx * t + s.px),
+    y: amp * Math.sin(s.fy * t + s.py),
   };
-}
-
-/** Gravity drop in tu (always <= 0, i.e. downward). Full draw => 0. */
-export function dropOffset(distance: number, draw: number): Vec {
-  const d = Math.max(0, Math.min(1, draw));
-  return { x: 0, y: -DROP_K * (1 - d) * (distance / 50) };
 }
 
 /** Wind drift in tu. */
 export function windOffset(wind: Wind, distance: number): Vec {
-  const m = wind.mph * distance * WIND_K;
+  const m = wind.speed * distance * WIND_K;
   return { x: m * Math.cos(wind.angle), y: m * Math.sin(wind.angle) * WIND_VERT };
 }
 
 /** Where the arrow actually lands for a given aim point. */
-export function impactPoint(aim: Vec, draw: number, distance: number, wind: Wind): Vec {
-  const d = dropOffset(distance, draw);
+export function impactPoint(aim: Vec, distance: number, wind: Wind): Vec {
   const w = windOffset(wind, distance);
-  return { x: aim.x + d.x + w.x, y: aim.y + d.y + w.y };
+  return { x: aim.x + w.x, y: aim.y + w.y };
 }
 
 /** The aim point that lands dead-centre (the "right answer"). */
-export function perfectAim(draw: number, distance: number, wind: Wind): Vec {
-  const d = dropOffset(distance, draw);
+export function perfectAim(distance: number, wind: Wind): Vec {
   const w = windOffset(wind, distance);
-  return { x: -(d.x + w.x), y: -(d.y + w.y) };
+  return { x: -w.x, y: -w.y };
 }
 
-/** Flight time in seconds: ~0.65 at 30m up to ~0.95 at 70m; weak draws are slower. Clamped 0.6..1.0. */
-export function flightTime(distance: number, draw: number): number {
-  const t = 0.45 + distance / 175 + (1 - draw) * 0.25;
-  return Math.max(0.6, Math.min(1.0, t));
+/** Flight time in seconds: ~0.65 at 30m up to ~0.85 at 70m. */
+export function flightTime(distance: number): number {
+  return Math.max(0.6, Math.min(1.0, 0.45 + distance / 175));
 }
 
 export interface ShotScore {

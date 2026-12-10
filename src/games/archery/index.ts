@@ -6,20 +6,23 @@ import {
   AIM_GAIN,
   ARROWS_PER_END,
   ENDS,
-  MIN_DRAW,
-  computeDraw,
+  aimElapsed,
+  drawFrac,
   flightTime,
   genConditions,
   impactPoint,
+  holdState,
+  springStep,
+  releaseOutcome,
   scoreShot,
   swayOffset,
   windGlyph,
 } from './sim';
-import type { Vec } from './sim';
+import type { SpringState, Vec, Wind } from './sim';
 import { BANNER_SECS, layout, makeParticles, render } from './render';
 import type { Phase, StuckArrow, View } from './render';
 
-const AIM_LIMIT = 1.7; // tu, keeps the reticle on-screen-ish
+const AIM_LIMIT = 2.6; // tu, keeps the reticle on-screen-ish
 const LAND_HOLD = 1.0;
 const LAND_HOLD_END = 1.7;
 
@@ -44,14 +47,15 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let finished = false;
 
   // drawing state
-  let pressX = 0;
-  let pressY = 0;
-  let draw = 0;
-  let latched = false;
-  let tDraw = 0;
-  let tFull = 0;
+  let held = 0;
+  let wasFull = false;
+  let lastP: Vec = { x: 0, y: 0 };
+  let anchor: Vec = { x: 0, y: 0 };
   let targetPx: Vec = { x: 0, y: 0 }; // finger-derived reticle offset (screen px, y down)
-  let reticleTu: Vec = { x: 0, y: 0 }; // smoothed, y up
+  let spring: SpringState = { x: 0, y: 0, vx: 0, vy: 0 }; // lagged reticle, tu, y up
+  // wind display state
+  let prevWind: Wind = ends[0].winds[0];
+  let windT = 0;
   // flight state
   let flightDur = 0.8;
   let impact: Vec = { x: 0, y: 0 };
@@ -63,20 +67,26 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   };
 
   const pushHud = () => {
-    const e = ends[endIdx];
+    const wind = ends[endIdx].winds[Math.min(arrowIdx, ARROWS_PER_END - 1)];
     ctx.onHud({
       score: `${total} pts`,
-      status: `End ${endIdx + 1} / ${ENDS} · Arrow ${Math.min(arrowIdx + 1, ARROWS_PER_END)} / ${ARROWS_PER_END} · Wind ${e.wind.mph} mph ${windGlyph(e.wind.angle)}`,
+      status: `End ${endIdx + 1} / ${ENDS} · Arrow ${Math.min(arrowIdx + 1, ARROWS_PER_END)} / ${ARROWS_PER_END} · Wind ${wind.speed.toFixed(1)} ${windGlyph(wind.angle)}`,
     });
   };
 
   const resetAim = () => {
-    draw = 0;
-    latched = false;
-    tDraw = 0;
-    tFull = 0;
+    held = 0;
+    wasFull = false;
     targetPx = { x: 0, y: 0 };
-    reticleTu = { x: 0, y: 0 };
+    const st = ends[endIdx].sway[arrowIdx].start;
+    spring = { x: st.x, y: st.y, vx: 0, vy: 0 };
+  };
+
+  const curWind = () => ends[endIdx].winds[arrowIdx];
+  /** Remember the wind we are leaving and restart the panel's spin animation. */
+  const windChanged = (from: Wind) => {
+    prevWind = from;
+    windT = 0;
   };
 
   const startEnd = () => {
@@ -91,14 +101,15 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   const clampAim = (v: number) => Math.max(-AIM_LIMIT, Math.min(AIM_LIMIT, v));
 
   const currentAim = (): Vec => {
-    const s = swayOffset(ends[endIdx].sway[arrowIdx] ?? ends[endIdx].sway[0], tDraw, tFull);
-    return { x: reticleTu.x + s.x, y: reticleTu.y + s.y };
+    if (!wasFull) return { x: spring.x, y: spring.y };
+    const s = swayOffset(ends[endIdx].sway[arrowIdx], held, aimElapsed(held));
+    return { x: spring.x + s.x, y: spring.y + s.y };
   };
 
   const fire = () => {
     const e = ends[endIdx];
-    impact = impactPoint(currentAim(), draw, e.distance, e.wind);
-    flightDur = flightTime(e.distance, draw);
+    impact = impactPoint(currentAim(), e.distance, curWind());
+    flightDur = flightTime(e.distance);
     hint = false;
     landSfx = false;
     setPhase('flying');
@@ -121,6 +132,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   };
 
   const advance = () => {
+    const leaving = curWind();
     arrowIdx++;
     if (arrowIdx >= ARROWS_PER_END) {
       endIdx++;
@@ -131,9 +143,11 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         return;
       }
       startEnd();
+      windChanged(leaving);
       return;
     }
     resetAim();
+    windChanged(leaving);
     setPhase('ready');
     pushHud();
   };
@@ -158,28 +172,21 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   const detach = attachDrag(stage.canvas, {
     onDown(p) {
       if (phase !== 'ready') return;
-      pressX = p.x;
-      pressY = p.y;
+      lastP = { x: p.x, y: p.y };
+      anchor = lastP;
       resetAim();
       setPhase('drawing');
     },
     onMove(p) {
       if (phase !== 'drawing') return;
-      const dx = p.x - pressX;
-      const dy = p.y - pressY;
-      const was = latched;
-      const d = computeDraw(dy, latched);
-      draw = d.draw;
-      latched = d.latched;
-      if (latched && !was) {
-        sfx.tick();
-        haptic(12);
-      } else if (!latched && was) tFull = 0;
-      targetPx = { x: dx * AIM_GAIN, y: latched ? (dy - 120) * AIM_GAIN : 0 };
+      lastP = { x: p.x, y: p.y };
+      if (holdState(held) !== 'drawing') {
+        targetPx = { x: (p.x - anchor.x) * AIM_GAIN, y: (p.y - anchor.y) * AIM_GAIN };
+      }
     },
     onUp() {
       if (phase !== 'drawing') return;
-      if (draw >= MIN_DRAW) fire();
+      if (releaseOutcome(held) === 'fire') fire();
       else {
         resetAim();
         setPhase('ready');
@@ -201,6 +208,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     const h = stage.height;
     const L = layout(w, h, e.distance);
 
+    windT += dt;
     for (const s of stuck) s.age += dt;
     if (pop) pop.age += dt;
 
@@ -210,12 +218,20 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         pushHud();
       }
     } else if (phase === 'drawing') {
-      tDraw += dt;
-      if (latched) tFull += dt;
-      const k = 1 - Math.exp(-16 * dt);
-      const tx = clampAim(targetPx.x / L.R);
-      const ty = clampAim(-targetPx.y / L.R);
-      reticleTu = { x: reticleTu.x + (tx - reticleTu.x) * k, y: reticleTu.y + (ty - reticleTu.y) * k };
+      held += dt;
+      const hs = holdState(held);
+      if (hs !== 'drawing' && !wasFull) {
+        wasFull = true;
+        anchor = lastP; // reticle starts centred and moves relative to where the finger is now
+        targetPx = { x: 0, y: 0 };
+        sfx.tick();
+        haptic(12);
+      }
+      const st = e.sway[arrowIdx].start;
+      const tx = clampAim(st.x + targetPx.x / L.R);
+      const ty = clampAim(st.y - targetPx.y / L.R);
+      if (wasFull) spring = springStep(spring, { x: tx, y: ty }, dt);
+      if (hs === 'timeout') fire();
     } else if (phase === 'flying') {
       if (phaseT >= flightDur) land();
     } else if (phase === 'landed') {
@@ -236,13 +252,17 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       t: time,
       particles,
       end: ends[endIdx],
+      wind: curWind(),
+      prevWind,
+      windT,
       endIdx,
       arrowIdx,
       phase,
       phaseT,
-      draw,
-      latched,
-      aim: phase === 'drawing' ? currentAim() : { x: 0, y: 0 },
+      draw: drawFrac(held),
+      full: wasFull,
+      aimElapsed: aimElapsed(held),
+      aim: phase === 'ready' || phase === 'drawing' ? currentAim() : { x: 0, y: 0 },
       stuck,
       flight: phase === 'flying' ? { p: Math.min(1, phaseT / flightDur), impact } : null,
       pop,
@@ -253,6 +273,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     render(stage.ctx, view);
   });
 
+  resetAim();
   pushHud();
 
   return () => {

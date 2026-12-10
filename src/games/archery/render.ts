@@ -1,8 +1,8 @@
 /** Canvas drawing for Archery. Pure view code: everything it needs arrives in a View. */
 import { roundRect, theme } from '../../core/theme';
 import { mulberry32 } from '../../core/seed';
-import type { EndConfig, Vec } from './sim';
-import { ARROWS_PER_END, ENDS, MIN_DRAW, windGlyph } from './sim';
+import type { EndConfig, Vec, Wind } from './sim';
+import { AIM_SECS, ARROWS_PER_END, ENDS, windGlyph } from './sim';
 
 const C = theme.color;
 const FONT = theme.font.display;
@@ -59,8 +59,16 @@ export interface View {
   arrowIdx: number;
   phase: Phase;
   phaseT: number;
+  /** 0..1 auto-draw progress. */
   draw: number;
-  latched: boolean;
+  /** Full draw reached: reticle + red timer visible. */
+  full: boolean;
+  /** 0..1 of the aim timer elapsed. */
+  aimElapsed: number;
+  /** Wind for the current arrow, previous arrow's wind, and seconds since it changed. */
+  wind: Wind;
+  prevWind: Wind;
+  windT: number;
   /** Reticle aim point including sway, tu. */
   aim: Vec;
   stuck: StuckArrow[];
@@ -120,7 +128,7 @@ function drawSky(g: G, v: View, L: Layout) {
   fillStroke(g, C.sun);
 
   // clouds drift with the wind
-  const wx = v.end.wind.mph * Math.cos(v.end.wind.angle);
+  const wx = v.wind.speed * 2 * Math.cos(v.wind.angle);
   const clouds = [
     [0.15, 0.34, 1],
     [0.55, 0.22, 0.8],
@@ -168,11 +176,28 @@ function drawGround(g: G, v: View, L: Layout) {
     g.beginPath();
     g.moveTo(vx + i * 6, L.hy + 4);
     g.lineTo(vx + (i + 1) * 6, L.hy + 4);
-    g.lineTo(vx + (i + 1) * (w / n) * 0.55 * 1.0, h);
+    g.lineTo(vx + (i + 1) * (w / n) * 0.55, h);
     g.lineTo(vx + i * (w / n) * 0.55, h);
     g.closePath();
     g.fillStyle = 'rgba(62,158,80,0.45)';
     g.fill();
+  }
+  // white lane lines running to the target
+  g.strokeStyle = 'rgba(255,255,255,0.92)';
+  g.lineCap = 'round';
+  for (const f of [-1.05, -0.38, 0.38, 1.05]) {
+    g.beginPath();
+    g.moveTo(vx + f * 14, L.hy + 6);
+    g.lineTo(vx + f * w * 0.62, h + 10);
+    g.lineWidth = 3;
+    g.stroke();
+  }
+  // hedges on the horizon
+  for (const [fx, rr] of [[0.05, 15], [0.17, 11], [0.3, 13], [0.7, 12], [0.83, 16], [0.95, 12]]) {
+    g.beginPath();
+    g.arc(w * fx, L.hy + 2, rr, Math.PI, 0);
+    g.closePath();
+    fillStroke(g, C.grassDark, 2.5);
   }
   // horizon line
   ink(g, 3);
@@ -245,7 +270,8 @@ function drawTarget(g: G, L: Layout) {
 }
 
 function drawFlag(g: G, v: View, L: Layout) {
-  const { w, t, end } = v;
+  const { w, t } = v;
+  const wind = v.wind;
   const side = L.cx + L.R * 1.3 > w - 24 ? -1 : 1;
   const px = L.cx + side * L.R * 1.3;
   const top = L.base - Math.max(60, L.R * 1.35);
@@ -257,17 +283,17 @@ function drawFlag(g: G, v: View, L: Layout) {
   g.strokeStyle = C.wood;
   g.lineWidth = 2.5;
   g.stroke();
-  const wx = end.wind.mph * Math.cos(end.wind.angle);
+  const wx = wind.speed * 2 * Math.cos(wind.angle);
   const dir = wx >= 0 ? 1 : -1;
   const len = 10 + Math.abs(wx) * 3.2;
   const droop = Math.max(0, 7 - Math.abs(wx));
-  const flutter = 1 + end.wind.mph * 0.22;
+  const flutter = 1 + wind.speed * 0.44;
   const pts = 7;
   const top2: [number, number][] = [];
   const bot2: [number, number][] = [];
   for (let i = 0; i <= pts; i++) {
     const f = i / pts;
-    const wave = Math.sin(t * (4 + end.wind.mph * 0.8) - f * 5) * flutter * f;
+    const wave = Math.sin(t * (4 + wind.speed * 1.6) - f * 5) * flutter * f;
     const x = px + dir * len * f;
     const y = top + 2 + droop * f * f + wave;
     top2.push([x, y]);
@@ -353,12 +379,13 @@ function drawPop(g: G, p: StuckArrow, L: Layout) {
 }
 
 function drawParticles(g: G, v: View) {
-  const { w, h, t, end } = v;
+  const { w, h, t } = v;
+  const end = { wind: v.wind };
   const ang = -end.wind.angle; // screen space (y down)
   const ca = Math.cos(ang);
   const sa = Math.sin(ang);
-  const sp = 14 + end.wind.mph * 9;
-  const len = 5 + end.wind.mph * 1.8;
+  const sp = 14 + end.wind.speed * 18;
+  const len = 5 + end.wind.speed * 3.6;
   g.save();
   g.strokeStyle = 'rgba(255,255,255,0.7)';
   g.lineWidth = 2;
@@ -446,32 +473,60 @@ function drawBow(g: G, v: View, L: Layout, showArrow: boolean) {
   }
 }
 
+/** Large faint red circle around the reticle with a thick draining arc (clockwise from 12 o'clock). */
+function drawTimer(g: G, v: View, L: Layout) {
+  const x = L.cx + v.aim.x * L.R;
+  const y = L.cy - v.aim.y * L.R;
+  const rr = L.R * 1.45;
+  const el = v.aimElapsed;
+  const left = (1 - el) * AIM_SECS;
+  const pulse = left < 1 ? 0.5 + 0.5 * Math.sin(v.t * 16) : 0;
+  const red = `rgb(255,${Math.round(90 - 55 * el)},${Math.round(80 - 40 * el)})`;
+  g.save();
+  g.beginPath();
+  g.arc(x, y, rr, 0, TAU);
+  g.strokeStyle = 'rgba(232,72,85,0.28)';
+  g.lineWidth = 2;
+  g.stroke();
+  if (el < 1) {
+    const a0 = -Math.PI / 2 + TAU * el;
+    const a1 = -Math.PI / 2 + TAU;
+    const lw = 6 + el * 2 + pulse * 4;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(x, y, rr, a0, a1);
+    g.strokeStyle = `rgba(31,37,68,${0.35 + 0.2 * pulse})`;
+    g.lineWidth = lw + 3;
+    g.stroke();
+    g.beginPath();
+    g.arc(x, y, rr, a0, a1);
+    g.strokeStyle = red;
+    g.lineWidth = lw;
+    g.stroke();
+  }
+  g.restore();
+}
+
+/** Four short red ticks with an empty centre. */
 function drawReticle(g: G, v: View, L: Layout) {
   const x = L.cx + v.aim.x * L.R;
   const y = L.cy - v.aim.y * L.R;
-  const r = 9 + (1 - v.draw) * 26;
-  const col = v.latched ? C.coral : v.draw >= MIN_DRAW ? C.sun : '#FFFFFF';
+  const inner = Math.max(5, L.R * 0.1);
+  const outer = Math.max(inner + 10, L.R * 0.4);
   g.save();
-  g.globalAlpha = 0.55 + 0.45 * v.draw;
-  const ticks = () => {
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2;
-      g.moveTo(x + Math.cos(a) * (r - 4), y + Math.sin(a) * (r - 4));
-      g.lineTo(x + Math.cos(a) * (r + 9), y + Math.sin(a) * (r + 9));
-    }
-  };
+  g.lineCap = 'round';
   g.beginPath();
-  g.arc(x, y, r, 0, TAU);
-  ticks();
-  ink(g, 6);
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    g.moveTo(x + Math.cos(a) * inner, y + Math.sin(a) * inner);
+    g.lineTo(x + Math.cos(a) * outer, y + Math.sin(a) * outer);
+  }
+  g.strokeStyle = C.ink;
+  g.lineWidth = 7;
   g.stroke();
-  g.strokeStyle = col;
-  g.lineWidth = 3;
+  g.strokeStyle = v.full && v.aimElapsed > 0.7 ? C.danger : C.coral;
+  g.lineWidth = 4;
   g.stroke();
-  g.beginPath();
-  g.arc(x, y, 2.2, 0, TAU);
-  g.fillStyle = col;
-  g.fill();
   g.restore();
 }
 
@@ -484,25 +539,20 @@ function drawMeter(g: G, v: View) {
   g.fill();
   roundRect(g, x, y, mw, 14, 7);
   fillStroke(g, '#FFFFFF', 2.5);
-  if (v.draw > 0.01) {
-    const fw = Math.max(10, mw * v.draw);
+  const frac = v.full ? 1 - v.aimElapsed : v.draw;
+  if (frac > 0.01) {
     g.save();
     roundRect(g, x, y, mw, 14, 7);
     g.clip();
-    g.fillStyle = v.latched ? C.teal : v.draw >= MIN_DRAW ? C.sun : C.coral;
-    g.fillRect(x, y, fw, 14);
+    g.fillStyle = v.full ? (v.aimElapsed > 0.7 ? C.danger : C.teal) : C.sun;
+    g.fillRect(x, y, Math.max(10, mw * frac), 14);
     g.restore();
     roundRect(g, x, y, mw, 14, 7);
     ink(g, 2.5);
     g.stroke();
   }
-  // min-draw tick
-  g.beginPath();
-  g.moveTo(x + mw * MIN_DRAW, y - 2);
-  g.lineTo(x + mw * MIN_DRAW, y + 16);
-  ink(g, 2);
-  g.stroke();
-  if (v.latched) text(g, 'FULL DRAW', v.w / 2, y - 12, 12, C.ink);
+  const label = v.full ? `${((1 - v.aimElapsed) * AIM_SECS).toFixed(1)}s` : 'DRAWING...';
+  text(g, label, v.w / 2, y - 12, 13, v.full && v.aimElapsed > 0.7 ? C.danger : C.ink);
 }
 
 function drawFlight(g: G, v: View, L: Layout) {
@@ -555,27 +605,44 @@ function drawFlight(g: G, v: View, L: Layout) {
 
 // ---- HUD overlays ---------------------------------------------------------------
 function drawWindPanel(g: G, v: View) {
-  const { wind } = v.end;
-  const x = 10;
-  const y = 10;
-  const pw = 104;
-  const ph = 58;
-  panel(g, x, y, pw, ph);
-  text(g, 'WIND', x + 10, y + 12, 11, C.inkSoft, 'left');
-  const len = 16 + wind.mph * 1.7;
-  arrowGlyph(g, x + 34, y + 38, len, -wind.angle, 7, C.coral);
-  text(g, `${wind.mph}`, x + 80, y + 33, 26, C.ink);
-  text(g, 'mph', x + 80, y + 49, 11, C.inkSoft);
+  const { wind, prevWind } = v;
+  const p = Math.max(0, Math.min(1, v.windT / 0.7));
+  const e = 1 - Math.pow(1 - p, 3);
+  const spinning = p < 1;
+  const sp = prevWind.speed + (wind.speed - prevWind.speed) * e;
+  const ang = wind.angle + (1 - e) * (prevWind.angle - wind.angle + TAU * 1.5);
+  const pw = 128;
+  const ph = 34;
+  const x = v.w / 2 - (pw + 40) / 2;
+  const y = 12;
+  panel(g, x, y, pw, ph, spinning ? '#FFF1C9' : '#FFFFFF');
+  const bump = spinning ? 1 + 0.08 * Math.sin(p * Math.PI * 6) : 1;
+  g.save();
+  g.translate(x + pw / 2, y + ph / 2 + 1);
+  g.scale(bump, bump);
+  text(g, `WIND ${sp.toFixed(1)}`, 0, 0, 18, C.ink);
+  g.restore();
+  // direction icon
+  const ix = x + pw + 22;
+  const iy = y + ph / 2;
+  g.beginPath();
+  g.arc(ix, iy + theme.shadowY, 18, 0, TAU);
+  g.fillStyle = C.ink;
+  g.fill();
+  g.beginPath();
+  g.arc(ix, iy, 18, 0, TAU);
+  fillStroke(g, spinning ? '#FFF1C9' : '#FFFFFF');
+  arrowGlyph(g, ix, iy, 22, -ang, 5, C.coral);
 }
 
 function drawEndPanel(g: G, v: View) {
-  const pw = 104;
+  const pw = 84;
   const ph = 58;
-  const x = v.w - pw - 10;
+  const x = 10;
   const y = 10;
   panel(g, x, y, pw, ph);
-  text(g, `End ${v.endIdx + 1}/${ENDS}`, x + pw / 2, y + 14, 13, C.inkSoft);
-  text(g, `${v.end.distance}m`, x + pw / 2, y + 33, 22, C.ink);
+  text(g, `End ${v.endIdx + 1}/${ENDS}`, x + pw / 2, y + 13, 12, C.inkSoft);
+  text(g, `${v.end.distance}m`, x + pw / 2, y + 31, 20, C.ink);
   for (let i = 0; i < ARROWS_PER_END; i++) {
     const left = i >= v.arrowIdx + (v.phase === 'landed' || v.phase === 'flying' || v.phase === 'finished' ? 1 : 0);
     const px = x + pw / 2 + (i - 1) * 16;
@@ -597,7 +664,7 @@ function drawBanner(g: G, v: View) {
   panel(g, x, y, bw, bh, '#FFF6E9');
   text(g, `End ${v.endIdx + 1}`, v.w / 2, y + 38, 40, C.coral, 'center', 0);
   text(g, `${v.end.distance}m`, v.w / 2, y + 82, 30, C.ink);
-  const wl = `Wind ${v.end.wind.mph} mph ${windGlyph(v.end.wind.angle)}`;
+  const wl = `Wind ${v.wind.speed.toFixed(1)} ${windGlyph(v.wind.angle)}`;
   text(g, wl, v.w / 2, y + 120, 18, C.inkSoft);
   g.restore();
 }
@@ -618,8 +685,9 @@ export function render(g: G, v: View) {
   if (v.phase !== 'banner' && v.phase !== 'finished') drawBow(g, v, L, aiming || v.phase === 'ready');
   else if (v.phase === 'finished') drawBow(g, v, L, false);
   if (v.phase === 'flying' && v.flight) drawFlight(g, v, L);
+  if (v.phase === 'ready' || aiming) drawReticle(g, v, L);
   if (aiming) {
-    drawReticle(g, v, L);
+    if (v.full) drawTimer(g, v, L);
     drawMeter(g, v);
   }
 
@@ -630,7 +698,7 @@ export function render(g: G, v: View) {
     const a = 0.6 + 0.4 * Math.sin(v.t * 4);
     g.save();
     g.globalAlpha = a;
-    text(g, 'Drag down to draw, aim, release!', v.w / 2, v.h * 0.6, 17, '#FFFFFF', 'center', 5);
+    text(g, 'Hold to draw · drag to aim · release to shoot', v.w / 2, v.h * 0.6, 15, '#FFFFFF', 'center', 5);
     g.restore();
   }
   if (v.phase === 'landed' && v.endTotal !== null && v.phaseT > 0.5) {
