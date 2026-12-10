@@ -35,3 +35,15 @@ body {
   user-select: none;
 }
 button { font-family: var(--font-display); }
+
+/* ---- App-wide base (UI agent) ---- */
+html, body { overflow: hidden; overscroll-behavior: none; }
+body {
+  /* Desktop: subtle dotted paper around the app column. */
+  background-color: var(--bg);
+  background-image: radial-gradient(rgba(31, 37, 68, 0.07) 1.5px, transparent 1.6px);
+  background-size: 22px 22px;
+}
+button, a, [role="button"] { touch-action: manipulation; }
+h1, h2, h3 { font-family: var(--font-display); margin: 0; }
+p { margin: 0; }
