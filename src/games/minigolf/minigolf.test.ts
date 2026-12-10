@@ -291,3 +291,57 @@ describe('every hole is completable', () => {
     }, 180_000);
   }
 });
+
+describe('no spurious reversal', () => {
+  it('seed 7: straight up from the tee ends above the tee (55% and 100%)', () => {
+    const h = pickHole(7);
+    for (const p of [0.55, 1]) {
+      const w = createWorld(h);
+      shoot(w, -Math.PI / 2, p);
+      settle(w, 30);
+      expect(w.y).toBeLessThan(h.tee.y);
+    }
+  });
+
+  it('a slow ball on plain grass never reverses along its velocity axis', () => {
+    let total = 0;
+    for (const h of ALL_HOLES) {
+      const probe = createWorld(h);
+      const near = (x: number, y: number, m: number) => {
+        for (const s of probe.statics) {
+          const abx = s.bx - s.ax;
+          const aby = s.by - s.ay;
+          const t = Math.max(0, Math.min(1, ((x - s.ax) * abx + (y - s.ay) * aby) / (abx * abx + aby * aby)));
+          if (Math.hypot(x - (s.ax + abx * t), y - (s.ay + aby * t)) < m) return true;
+        }
+        return false;
+      };
+      const inR = (r: { x: number; y: number; w: number; h: number }, x: number, y: number, m: number) =>
+        x > r.x - m && x < r.x + r.w + m && y > r.y - m && y < r.y + r.h + m;
+      let tested = 0;
+      for (let x = 40; x < 400; x += 20) {
+        for (let y = 40; y < 680; y += 20) {
+          if (!pointInPolygon(h.boundary, x, y) || near(x, y, 45)) continue;
+          if (h.sand.some((r) => inR(r, x, y, 70)) || h.slopes.some((r) => inR(r, x, y, 70))) continue;
+          if (h.gears.some((g) => Math.hypot(x - g.x, y - g.y) < g.r + 70) || h.bumpers.some((b) => Math.hypot(x - b.x, y - b.y) < b.r + 70)) continue;
+          if (Math.hypot(x - h.cup.x, y - h.cup.y) < 70) continue;
+          if (h.mover && Math.hypot(x - h.mover.x, y - h.mover.y) < 150) continue;
+          for (const a of [0, 1.1, 2.3, 4.0]) {
+            const w = createWorld(h, { x, y });
+            shoot(w, a, 0.06); // ~41 u/s, travels ~35 units
+            const dx = Math.cos(a);
+            const dy = Math.sin(a);
+            let steps = 0;
+            while (w.moving && steps++ < 240 * 10) {
+              stepWorld(w);
+              expect(w.vx * dx + w.vy * dy).toBeGreaterThanOrEqual(-1e-6);
+            }
+            tested++;
+          }
+        }
+      }
+      total += tested;
+    }
+    expect(total).toBeGreaterThan(200);
+  });
+});
