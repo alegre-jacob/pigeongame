@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HOLES as ALL_HOLES, pickHole, type Hole } from './holes';
-import { BALL_R, DT, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
+import { BALL_R, DT, MAX_SPEED, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
 import { PAD, courseBox, scaleRange, stepCam, targetCam } from './camera';
 import { MAX_STROKES, resultLabel, scoreLabel } from './scoring';
 
@@ -114,16 +114,44 @@ describe('physics', () => {
     expect(w.sunk).toBe(true);
   });
 
-  it('dash pads accelerate the ball hard', () => {
-    const base: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 1000, y: 1000 } };
-    const padded: Hole = { ...base, slopes: [{ x: 150, y: 400, w: 100, h: 80, ax: 0, ay: -70 }] };
-    const a = createWorld(base, { x: 200, y: 600 });
-    const b = createWorld(padded, { x: 200, y: 600 });
-    shoot(a, -Math.PI / 2, 0.3);
-    shoot(b, -Math.PI / 2, 0.3);
-    settle(a);
-    settle(b);
-    expect(a.y - b.y).toBeGreaterThan(100); // pad carries the ball much further
+  it('dash pads give a noticeable but bounded boost, and push back a slow ball', () => {
+    const bound = [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }];
+    const base: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: bound, cup: { x: 1000, y: 1000 } };
+    const padded: Hole = { ...base, slopes: [{ x: 150, y: 400, w: 100, h: 90, ax: 0, ay: -80 }] };
+    // speed on leaving the pad (y < 400) for a moderate-speed ball starting below it
+    const exitSpeed = (h: Hole, power: number) => {
+      const w = createWorld(h, { x: 200, y: 520 });
+      shoot(w, -Math.PI / 2, power);
+      let peak = 0;
+      while (w.moving && w.y > 400) {
+        stepWorld(w);
+        peak = Math.max(peak, Math.hypot(w.vx, w.vy));
+      }
+      return { v: Math.hypot(w.vx, w.vy), peak };
+    };
+    for (const power of [0.2, 0.3]) {
+      const a = exitSpeed(base, power);
+      const b = exitSpeed(padded, power);
+      const boost = b.v - a.v;
+      expect(boost).toBeGreaterThan(40);
+      expect(boost).toBeLessThan(250);
+      expect(b.peak).toBeLessThan(MAX_SPEED * 0.6);
+    }
+    // a pad alone (ball starting nearly still on it) never approaches max speed
+    const slow = createWorld(padded, { x: 200, y: 480 });
+    shoot(slow, -Math.PI / 2, 0.05);
+    let peak = 0;
+    while (slow.moving && slow.y > 400) {
+      stepWorld(slow);
+      peak = Math.max(peak, Math.hypot(slow.vx, slow.vy));
+    }
+    expect(peak).toBeLessThan(MAX_SPEED * 0.5);
+    // slow ball rolling against the pad direction is pushed back
+    const against: Hole = { ...base, slopes: [{ x: 150, y: 400, w: 100, h: 90, ax: 0, ay: 80 }] };
+    const c = createWorld(against, { x: 200, y: 560 });
+    shoot(c, -Math.PI / 2, 0.12);
+    settle(c);
+    expect(c.y).toBeGreaterThan(400 + 90 - 1);
   });
 
   it('sand stops the ball sooner than grass', () => {

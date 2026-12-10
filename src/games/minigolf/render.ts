@@ -138,8 +138,8 @@ function drawGear(g: CanvasRenderingContext2D, x: number, y: number, r: number, 
   g.clip();
   g.translate(x, y);
   g.rotate(angle);
-  g.fillStyle = '#E8A21A';
-  const n = 6;
+  g.fillStyle = '#E39A12';
+  const n = 8;
   for (let i = 0; i < n; i++) {
     g.beginPath();
     g.moveTo(0, 0);
@@ -147,6 +147,18 @@ function drawGear(g: CanvasRenderingContext2D, x: number, y: number, r: number, 
     g.closePath();
     g.fill();
   }
+  // spokes and rim ring make the rotation easy to read
+  g.strokeStyle = 'rgba(31,37,68,0.55)';
+  g.lineWidth = Math.max(2, r * 0.07);
+  for (let i = 0; i < n; i++) {
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(Math.cos((i * 2 * Math.PI) / n) * r, Math.sin((i * 2 * Math.PI) / n) * r);
+    g.stroke();
+  }
+  g.beginPath();
+  g.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+  g.stroke();
   g.restore();
   g.beginPath();
   g.arc(x, y, r, 0, Math.PI * 2);
@@ -154,7 +166,7 @@ function drawGear(g: CanvasRenderingContext2D, x: number, y: number, r: number, 
   g.strokeStyle = C.ink;
   g.stroke();
   g.beginPath();
-  g.arc(x, y, r * 0.25, 0, Math.PI * 2);
+  g.arc(x, y, Math.max(5, r * 0.22), 0, Math.PI * 2);
   g.fillStyle = '#fff';
   g.fill();
   g.lineWidth = 2;

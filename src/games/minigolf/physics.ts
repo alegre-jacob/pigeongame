@@ -17,7 +17,7 @@ export const MAX_SPEED = 680;
 export const MAX_BALL_SPEED = 760;
 export const CUP_CAPTURE_SPEED = 330;
 /** Slope/dash pads: authored ax/ay values are multiplied by this (units/s^2). */
-export const SLOPE_GAIN = 8;
+export const SLOPE_GAIN = 5;
 /** The cup gently pulls the ball in within this radius, so near-misses can drop. */
 export const CUP_PULL_R = CUP_R * 2.2;
 export const CUP_PULL_A = 900;
