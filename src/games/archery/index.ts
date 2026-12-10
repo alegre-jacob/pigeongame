@@ -36,7 +36,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let endIdx = 0;
   let arrowIdx = 0;
   let total = 0;
-  let xCount = 0;
+  let tens = 0;
   const endScores = [0, 0, 0];
   let stuck: StuckArrow[] = [];
   let pop: StuckArrow | null = null;
@@ -110,8 +110,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     const sc = scoreShot(impact);
     total += sc.ring;
     endScores[endIdx] += sc.ring;
-    if (sc.isX) xCount++;
-    const arrow: StuckArrow = { x: impact.x, y: impact.y, ring: sc.ring, isX: sc.isX, age: 0 };
+    if (sc.ring === 10) tens++;
+    const arrow: StuckArrow = { x: impact.x, y: impact.y, ring: sc.ring, age: 0 };
     if (sc.ring > 0) stuck.push(arrow);
     pop = { ...arrow };
     sfx.hit();
@@ -144,12 +144,12 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     setPhase('finished');
     sfx.done();
     ctx.onFinish(total, {
-      summary: `${total} pts · ${xCount} X`,
+      summary: `${total} pts · ${tens} ${tens === 1 ? 'ten' : 'tens'}`,
       stats: [
         { label: 'End 1', value: String(endScores[0]) },
         { label: 'End 2', value: String(endScores[1]) },
         { label: 'End 3', value: String(endScores[2]) },
-        { label: 'Xs', value: String(xCount) },
+        { label: 'Tens', value: String(tens) },
       ],
     });
   };
@@ -222,7 +222,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       if (!landSfx && phaseT > 0.12) {
         landSfx = true;
         const sc = scoreShot(impact);
-        if (sc.isX || sc.ring >= 9) sfx.great();
+        if (sc.ring >= 9) sfx.great();
         else if (sc.ring >= 6) sfx.good();
         else sfx.bad();
       }

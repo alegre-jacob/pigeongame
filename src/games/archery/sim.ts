@@ -38,7 +38,6 @@ export const SWAY_MAX = 0.17;
 export const SWAY_GROW_SECS = 5;
 
 // ---- scoring ---------------------------------------------------------------
-export const X_RADIUS = 0.05;
 const EPS = 1e-9;
 
 export interface Wind {
@@ -152,17 +151,14 @@ export function flightTime(distance: number, draw: number): number {
 export interface ShotScore {
   /** 0 (miss) .. 10 */
   ring: number;
-  /** Inner X ring (also counts as 10). */
-  isX: boolean;
 }
 
 /** Ring k (10..1) spans radius up to (11 - k) / 10. Boundaries are inclusive (edge scores the higher ring). */
 export function scoreShot(p: Vec): ShotScore {
   const r = Math.hypot(p.x, p.y);
-  if (r > 1 + EPS) return { ring: 0, isX: false };
-  const isX = r <= X_RADIUS + EPS;
+  if (r > 1 + EPS) return { ring: 0 };
   const ring = Math.max(1, 10 - Math.max(0, Math.ceil(r * 10 - EPS) - 1));
-  return { ring, isX };
+  return { ring };
 }
 
 const GLYPHS = ['→', '↗', '↑', '↖', '←', '↙', '↓', '↘'];

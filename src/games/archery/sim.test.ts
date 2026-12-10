@@ -45,12 +45,8 @@ describe('conditions', () => {
 });
 
 describe('scoring', () => {
-  it('centre is a 10 and an X', () => {
-    expect(scoreShot({ x: 0, y: 0 })).toEqual({ ring: 10, isX: true });
-  });
-  it('X ring boundary: inside is X, just outside is a non-X 10', () => {
-    expect(scoreShot({ x: 0.05, y: 0 })).toEqual({ ring: 10, isX: true });
-    expect(scoreShot({ x: 0.051, y: 0 })).toEqual({ ring: 10, isX: false });
+  it('centre is a 10', () => {
+    expect(scoreShot({ x: 0, y: 0 })).toEqual({ ring: 10 });
   });
   it('ring edges: radius k/10 scores 11-k, just past scores one lower', () => {
     for (let k = 1; k <= 10; k++) {
@@ -60,7 +56,7 @@ describe('scoring', () => {
     }
   });
   it('outside the face is a miss', () => {
-    expect(scoreShot({ x: 1.0001, y: 0 })).toEqual({ ring: 0, isX: false });
+    expect(scoreShot({ x: 1.0001, y: 0 })).toEqual({ ring: 0 });
     expect(scoreShot({ x: 3, y: 3 }).ring).toBe(0);
   });
   it('max score constant is 90', () => expect(MAX_SCORE).toBe(90));
@@ -68,12 +64,12 @@ describe('scoring', () => {
 
 describe('ballistics', () => {
   const ends = genConditions(2024);
-  it('perfect compensation scores 10 (X) at any distance/draw/wind', () => {
+  it('perfect compensation scores 10 at any distance/draw/wind', () => {
     for (const e of ends) {
       for (const draw of [0.6, 0.8, 1]) {
         const aim = perfectAim(draw, e.distance, e.wind);
         const hit = impactPoint(aim, draw, e.distance, e.wind);
-        expect(scoreShot(hit)).toEqual({ ring: 10, isX: true });
+        expect(scoreShot(hit)).toEqual({ ring: 10 });
       }
     }
   });

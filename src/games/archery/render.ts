@@ -35,7 +35,6 @@ export interface StuckArrow {
   x: number;
   y: number;
   ring: number;
-  isX: boolean;
   age: number;
 }
 export interface Particle {
@@ -236,7 +235,7 @@ function drawTarget(g: G, L: Layout) {
     ink(g, k === 0 ? Math.max(2, R * 0.04) : rl);
     g.stroke();
   }
-  // X ring
+  // bullseye dot
   g.beginPath();
   g.arc(cx, cy, R * 0.05, 0, TAU);
   g.fillStyle = '#FFE9A8';
@@ -330,8 +329,7 @@ function stuckArrow(g: G, sx: number, sy: number, R: number, age: number) {
   g.fill();
 }
 
-function popText(ring: number, isX: boolean) {
-  if (isX) return { s: 'X', c: C.sun };
+function popText(ring: number) {
   if (ring === 0) return { s: 'Miss', c: C.danger };
   if (ring >= 9) return { s: String(ring), c: C.sun };
   if (ring >= 7) return { s: String(ring), c: C.teal };
@@ -345,7 +343,7 @@ function drawPop(g: G, p: StuckArrow, L: Layout) {
   const sy = L.cy - p.y * L.R;
   const sc = a < 0.18 ? 0.4 + (a / 0.18) * 0.9 + Math.sin((a / 0.18) * Math.PI) * 0.25 : 1.3 - Math.min(0.3, (a - 0.18) * 0.4);
   const alpha = a > 0.8 ? Math.max(0, 1 - (a - 0.8) / 0.4) : 1;
-  const { s, c } = popText(p.ring, p.isX);
+  const { s, c } = popText(p.ring);
   g.save();
   g.globalAlpha = alpha;
   g.translate(sx, sy - 26 - a * 34);
