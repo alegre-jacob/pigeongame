@@ -32,3 +32,42 @@ describe('wordhunt board', () => {
     expect([3, 4, 5, 6, 7, 8, 9].map(wordScore)).toEqual([100, 400, 800, 1400, 1800, 2200, 2600]);
   });
 });
+
+import { resolvePath } from './board';
+
+describe('resolvePath', () => {
+  // row 0: t a t x ; tiles 0 and 2 are both 't', both adjacent to the 'a' at 1
+  const L = 'tatxbcdefghijklm'.split('');
+  const spell = (p: number[] | null) => p && p.map((i) => L[i]).join('');
+  it('empty -> []', () => expect(resolvePath(L, '')).toEqual([]));
+  it('handles repeated letters with multiple candidates', () => {
+    const p = resolvePath(L, 'tat')!;
+    expect(spell(p)).toBe('tat');
+    expect(new Set(p).size).toBe(3);
+    expect(resolvePath(L, 'ta')!.length).toBe(2);
+  });
+  it('prefers extending the current path', () => {
+    expect(resolvePath(L, 't', [2])).toEqual([2]);
+    expect(resolvePath(L, 'ta', [2])).toEqual([2, 1]);
+    expect(resolvePath(L, 'ta', [0])).toEqual([0, 1]);
+    expect(resolvePath(L, 'tat', [2, 1])).toEqual([2, 1, 0]);
+    expect(resolvePath(L, 'tat', [0, 1])).toEqual([0, 1, 2]);
+  });
+  it('switches only when the current path cannot extend', () => {
+    // prev [2,1] cannot reach x (x only touches 2) -> switches to [0,1,2,3]
+    expect(resolvePath(L, 'tatx', [2, 1])).toEqual([0, 1, 2, 3]);
+    expect(resolvePath(L, 'tatx', [0, 1, 2])).toEqual([0, 1, 2, 3]);
+    // typed 'tx': from prev [0] cannot extend (0 not adjacent to x) -> switches to [2,3]
+    expect(resolvePath(L, 'tx', [0])).toEqual([2, 3]);
+  });
+  it('returns null when no path', () => {
+    expect(resolvePath(L, 'tz')).toBeNull();
+    expect(resolvePath(L, 'ttt')).toBeNull();
+    expect(resolvePath(L, 'tatt')).toBeNull(); // only two t's
+  });
+  it('backspace keeps the shown prefix', () => {
+    expect(resolvePath(L, 'ta', [2, 1, 0])).toEqual([2, 1]);
+    expect(resolvePath(L, 't', [2, 1])).toEqual([2]);
+    expect(resolvePath(L, '', [2, 1])).toEqual([]);
+  });
+});

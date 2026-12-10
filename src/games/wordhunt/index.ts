@@ -2,7 +2,7 @@ import type { GameModule, GameContext } from '../../core/types';
 import { createStage, startLoop } from '../../core/canvas';
 import { attachDrag } from '../../core/input';
 import { sfx, haptic } from '../../core/audio';
-import { buildTrie, generateBoard, isAdjacent, wordScore, MIN_LEN, type Board, type TrieNode } from './board';
+import { buildTrie, generateBoard, isAdjacent, resolvePath, wordScore, MIN_LEN, type Board, type TrieNode } from './board';
 import { computeLayout, draw, hitTile, tileCenter, type Scene } from './render';
 
 const DURATION = 80;
@@ -45,7 +45,11 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     ended: false,
     endAge: 0,
     loading: 'Loading…',
+    hint:
+      typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches,
+    badFlash: 0,
   };
+  let typed = '';
   stage.onResize((w, h) => {
     scene.L = computeLayout(w, h);
   });
@@ -117,6 +121,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       const i = hitTile(scene.L, p.x, p.y, 0.5);
       if (i < 0) return;
       dragging = true;
+      typed = '';
       scene.path = [i];
       lastPt = { x: p.x, y: p.y };
       updateState();
@@ -141,6 +146,11 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       scene.path = [];
       return;
     }
+    submit();
+  }
+
+  function submit() {
+    typed = '';
     const word = scene.word;
     const len = word.length;
     const lastIdx = scene.path[scene.path.length - 1];
@@ -177,10 +187,12 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   function finish() {
     if (finished) return;
     finished = true;
+    typed = '';
     playing = false;
     dragging = false;
     lastPt = null;
     scene.path = [];
+    window.removeEventListener('keydown', onKey);
     scene.ended = true;
     scene.endAge = 0;
     ctx.onHud({ score: fmt(score), timeLeft: 0, status: `${found.size} word${found.size === 1 ? '' : 's'}` });
@@ -210,12 +222,49 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       if (!disposed) scene.loading = 'Could not load words';
     });
 
+  const onKey = (e: KeyboardEvent) => {
+    if (!playing || finished || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    const isLetter = k.length === 1 && /[a-zA-Z]/.test(k);
+    if (!isLetter && k !== 'Backspace' && k !== 'Enter' && k !== 'Escape') return;
+    e.preventDefault();
+    if (dragging || e.repeat) return;
+    if (isLetter) {
+      const next = typed + k.toLowerCase();
+      const p = resolvePath(scene.letters, next, scene.path);
+      if (!p) {
+        scene.shake = 0.25;
+        scene.badFlash = 0.25;
+        sfx.bad();
+        return;
+      }
+      typed = next;
+      scene.path = p;
+      updateState();
+      sfx.select(Math.min(p.length - 1, 14));
+    } else if (k === 'Backspace') {
+      if (!typed) return;
+      typed = typed.slice(0, -1);
+      scene.path = resolvePath(scene.letters, typed, scene.path) ?? [];
+      updateState();
+    } else if (k === 'Escape') {
+      typed = '';
+      scene.path = [];
+      scene.word = '';
+      scene.state = 'none';
+    } else if (scene.path.length) {
+      submit();
+    }
+  };
+  window.addEventListener('keydown', onKey);
+
   const stop = startLoop((dt) => {
     if (playing) {
       const elapsed = (performance.now() - startTime) / 1000;
       if (elapsed >= DURATION) finish();
       else hud();
     }
+    scene.badFlash = Math.max(0, scene.badFlash - dt);
     if (scene.shake > 0) scene.shake = Math.max(0, scene.shake - dt);
     scene.flashAge += dt;
     for (const p of scene.pops) p.age += dt;
@@ -229,6 +278,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     playing = false;
     stop();
     detach();
+    window.removeEventListener('keydown', onKey);
     stage.destroy();
   };
 }

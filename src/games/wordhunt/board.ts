@@ -116,3 +116,42 @@ export function wordScore(len: number): number {
   const table = [0, 0, 0, 100, 400, 800, 1400, 1800, 2200];
   return len < table.length ? table[len] : 2200 + (len - 8) * 400;
 }
+
+/**
+ * Find a tile path (adjacent, no reuse) spelling `typed`. Among all candidates, prefer the
+ * one sharing the longest prefix with `prev` (so the highlighted path stays stable while
+ * typing and on backspace). Returns null when no path exists.
+ */
+export function resolvePath(letters: string[], typed: string, prev: number[] = []): number[] | null {
+  if (!typed) return [];
+  const n = typed.length;
+  const want = Math.min(prev.length, n);
+  let best: number[] | null = null;
+  let bestScore = -1;
+  const used = new Array<boolean>(letters.length).fill(false);
+  const path: number[] = [];
+  const dfs = (idx: number): boolean => {
+    used[idx] = true;
+    path.push(idx);
+    let done = false;
+    const k = path.length;
+    if (k === n) {
+      let s = 0;
+      while (s < want && path[s] === prev[s]) s++;
+      if (s > bestScore) {
+        bestScore = s;
+        best = path.slice();
+      }
+      done = bestScore >= want;
+    } else {
+      for (const nb of NEIGHBORS[idx]) {
+        if (!used[nb] && letters[nb] === typed[k] && dfs(nb)) { done = true; break; }
+      }
+    }
+    path.pop();
+    used[idx] = false;
+    return done;
+  };
+  for (let i = 0; i < letters.length; i++) if (letters[i] === typed[0] && dfs(i)) break;
+  return best;
+}

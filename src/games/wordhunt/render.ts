@@ -16,7 +16,7 @@ export interface Layout {
 export function computeLayout(w: number, h: number): Layout {
   const bubbleH = Math.max(40, Math.min(56, h * 0.09));
   const top = 10;
-  const availH = h - top - bubbleH - 16 - 14;
+  const availH = h - top - bubbleH - 16 - 30;
   const size = Math.max(120, Math.min(420, w - 24, availH));
   const gap = size * 0.04;
   const tile = (size - gap * 3) / 4;
@@ -60,6 +60,8 @@ export interface Scene {
   ended: boolean;
   endAge: number;
   loading: string | null;
+  hint: boolean;
+  badFlash: number;
 }
 
 const FILL: Record<SelState, string> = { new: C.teal, dup: C.sun, none: '#F6EBD3' };
@@ -85,7 +87,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
   // word bubble
   const b = L.bubble;
   const active = s.path.length > 0;
-  const bFill = active ? FILL[s.state] : C.surface;
+  const bFill = s.badFlash > 0 ? C.danger : active ? FILL[s.state] : C.surface;
   ctx.save();
   ctx.translate(shakeX, 0);
   roundRect(ctx, b.x, b.y + sy, b.w, b.h, b.h / 2);
@@ -161,6 +163,12 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
     const dy = pressed ? sy - 1 : 0;
     ctx.fillStyle = pressed && s.state === 'new' ? '#fff' : C.ink;
     ctx.fillText(s.letters[i].toUpperCase(), p.x + (s.shake > 0 ? shakeX : 0), p.y + dy + 2);
+  }
+
+  if (s.hint && !s.ended) {
+    ctx.font = `600 14px ${theme.font.body}`;
+    ctx.fillStyle = C.inkSoft;
+    ctx.fillText('Type to play · Enter to submit', L.w / 2, L.gy + L.size + 22);
   }
 
   // pops
