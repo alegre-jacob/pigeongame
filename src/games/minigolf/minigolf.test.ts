@@ -1,25 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_HOLES, EASY, HARD, MEDIUM, pickHoles, type Hole } from './holes';
+import { HOLES as ALL_HOLES, pickHole, type Hole } from './holes';
 import { BALL_R, DT, WALL_R, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
-import { parText, scoreLabel } from './scoring';
+import { MAX_STROKES, resultLabel, scoreLabel } from './scoring';
 
 describe('course selection', () => {
-  it('same seed gives same holes, one per tier in order', () => {
-    for (const seed of [1, 123, 98765, 4294967295]) {
-      const a = pickHoles(seed).map((h) => h.id);
-      const b = pickHoles(seed).map((h) => h.id);
-      expect(a).toEqual(b);
-      expect(pickHoles(seed).map((h) => h.tier)).toEqual(['easy', 'medium', 'hard']);
-    }
+  it('same seed gives same hole', () => {
+    for (const seed of [1, 123, 98765, 4294967295]) expect(pickHole(seed).id).toBe(pickHole(seed).id);
   });
-  it('different seeds vary', () => {
+  it('different seeds vary and only par 4/5 holes exist', () => {
     const ids = new Set<string>();
-    for (let s = 0; s < 40; s++) pickHoles(s).forEach((h) => ids.add(h.id));
-    expect(ids.size).toBeGreaterThan(6);
-  });
-  it('has at least 9 holes', () => {
-    expect(ALL_HOLES.length).toBeGreaterThanOrEqual(9);
-    expect(EASY.length + MEDIUM.length + HARD.length).toBe(ALL_HOLES.length);
+    for (let s = 0; s < 80; s++) ids.add(pickHole(s).id);
+    expect(ids.size).toBeGreaterThan(5);
+    expect(ALL_HOLES.length).toBeGreaterThanOrEqual(10);
+    for (const h of ALL_HOLES) expect([4, 5]).toContain(h.par);
+    expect(ALL_HOLES.filter((h) => h.par === 4).length).toBeGreaterThanOrEqual(4);
+    expect(ALL_HOLES.filter((h) => h.par === 5).length).toBeGreaterThanOrEqual(4);
+    expect(new Set(ALL_HOLES.map((h) => h.id)).size).toBe(ALL_HOLES.length);
   });
 });
 
@@ -28,7 +24,6 @@ describe('hole data', () => {
     it(`${h.id}: tee and cup inside boundary with clearance`, () => {
       expect(pointInPolygon(h.boundary, h.tee.x, h.tee.y)).toBe(true);
       expect(pointInPolygon(h.boundary, h.cup.x, h.cup.y)).toBe(true);
-      expect(h.par).toBeGreaterThanOrEqual(2);
       const w = createWorld(h);
       for (const p of [h.tee, h.cup]) {
         for (const s of w.statics) {
@@ -64,7 +59,7 @@ describe('physics', () => {
   });
 
   it('straight max shot into a wall stays inside', () => {
-    const w = createWorld(EASY[0]);
+    const w = createWorld(ALL_HOLES[0]);
     shoot(w, Math.PI / 2, 1);
     for (let i = 0; i < 240 * 6; i++) {
       stepWorld(w);
@@ -73,16 +68,16 @@ describe('physics', () => {
   });
 
   it('ball rests within a few seconds from a medium putt', () => {
-    const w = createWorld(EASY[0]);
+    const w = createWorld(ALL_HOLES[0]);
     shoot(w, -Math.PI / 2, 0.5);
     expect(settle(w)).toBeLessThan(6);
     expect(w.moving).toBe(false);
   });
 
   it('a putt straight at the cup at the right power sinks', () => {
-    const h = EASY[0];
+    const h: Hole = { ...ALL_HOLES[0], walls: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], tee: { x: 200, y: 600 }, cup: { x: 200, y: 150 } };
     let sunk = false;
-    for (let p = 0.3; p <= 0.9 && !sunk; p += 0.005) {
+    for (let p = 0.3; p <= 0.95 && !sunk; p += 0.005) {
       const w = createWorld(h);
       shoot(w, -Math.PI / 2, p);
       settle(w);
@@ -92,7 +87,7 @@ describe('physics', () => {
   });
 
   it('a very fast ball does not drop in', () => {
-    const h = EASY[0];
+    const h = ALL_HOLES[0];
     const w = createWorld(h, { x: h.cup.x, y: h.cup.y + 80 });
     shoot(w, -Math.PI / 2, 1);
     for (let i = 0; i < 240; i++) stepWorld(w);
@@ -100,7 +95,7 @@ describe('physics', () => {
   });
 
   it('sand stops the ball sooner than grass', () => {
-    const h = ALL_HOLES.find((x) => x.id === 'e-sandy')!;
+    const h: Hole = { ...ALL_HOLES[0], walls: [], bumpers: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], tee: { x: 200, y: 600 }, sand: [{ x: 150, y: 330, w: 100, h: 100 }] };
     const grass = createWorld({ ...h, sand: [] });
     const sand = createWorld(h);
     shoot(grass, -Math.PI / 2, 0.45);
@@ -112,7 +107,7 @@ describe('physics', () => {
 
   it('is deterministic', () => {
     const run = () => {
-      const w = createWorld(HARD[2]);
+      const w = createWorld(ALL_HOLES[7]);
       shoot(w, -1.3, 0.8);
       settle(w);
       return [w.x, w.y, w.time];
@@ -123,17 +118,16 @@ describe('physics', () => {
 
 describe('scoring labels', () => {
   it('labels', () => {
-    expect(scoreLabel(1, 3)).toBe('Hole in one!');
-    expect(scoreLabel(2, 3)).toBe('Birdie!');
-    expect(scoreLabel(3, 3)).toBe('Par');
-    expect(scoreLabel(4, 3)).toBe('Bogey');
-    expect(parText(8, 9)).toBe('1 under par');
-    expect(parText(9, 9)).toBe('even par');
+    expect(scoreLabel(1, 4)).toBe('Hole in one!');
+    expect(scoreLabel(3, 4)).toBe('Birdie!');
+    expect(scoreLabel(5, 5)).toBe('Par');
+    expect(resultLabel(5, 4)).toBe('Bogey');
+    expect(MAX_STROKES).toBe(10);
   });
 });
 
 /** Crude beam search: can the ball be sunk within 6 strokes from the tee? */
-function solve(h: Hole, maxStrokes = 6): { strokes: number; path: string[] } | null {
+function solve(h: Hole, maxStrokes = MAX_STROKES): { strokes: number; path: string[] } | null {
   type State = { x: number; y: number; time: number; path: string[] };
   let states: State[] = [{ x: h.tee.x, y: h.tee.y, time: 0, path: [] }];
   const ANG = 72;
@@ -166,7 +160,7 @@ function solve(h: Hole, maxStrokes = 6): { strokes: number; path: string[] } | n
 
 describe('every hole is completable', () => {
   for (const h of ALL_HOLES) {
-    it(`${h.id} (par ${h.par}) can be sunk within 6 strokes`, () => {
+    it(`${h.id} (par ${h.par}) needs 2+ strokes and can be sunk within the cap`, () => {
       const r = solve(h);
       expect(r).not.toBeNull();
       console.log(`${h.id} par ${h.par}: sunk in ${r?.strokes}`);
@@ -178,7 +172,8 @@ describe('every hole is completable', () => {
         settle(w, 20);
       }
       expect(w.sunk).toBe(true);
-      expect(r!.strokes).toBeLessThanOrEqual(6);
+      expect(r!.strokes).toBeGreaterThanOrEqual(2);
+      expect(r!.strokes).toBeLessThanOrEqual(MAX_STROKES);
     }, 180_000);
   }
 });

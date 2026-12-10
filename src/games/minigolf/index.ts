@@ -3,7 +3,7 @@ import { createStage, startLoop } from '../../core/canvas';
 import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
 import { theme } from '../../core/theme';
-import { pickHoles, type Hole } from './holes';
+import { pickHole } from './holes';
 import { DT, createWorld, shoot, stepWorld, type World } from './physics';
 import {
   computeView,
@@ -15,53 +15,42 @@ import {
   type Fx,
   type Particle,
 } from './render';
-import { MAX_STROKES, parText, scoreLabel, strokesText } from './scoring';
+import { MAX_STROKES, resultLabel, scoreLabel, strokesText } from './scoring';
 
 const DRAG_MAX_PX = 110;
 const CANCEL_PX = 10;
 const BANNER_S = 1.5;
-const TRANSITION_S = 0.7;
 const CONFETTI = [theme.color.coral, theme.color.sun, theme.color.teal, theme.color.sky, theme.color.grape, '#fff'];
 
-type Phase = 'play' | 'sinking' | 'banner' | 'transition' | 'done';
-
-const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+type Phase = 'play' | 'sinking' | 'banner' | 'done';
 
 const game: GameModule = {
   id: 'minigolf',
   mount(el: HTMLElement, ctx: GameContext) {
-    const holes: Hole[] = pickHoles(ctx.seed);
+    const hole = pickHole(ctx.seed);
     const prevUserSelect = el.style.userSelect;
     el.style.userSelect = 'none';
     el.style.overflow = 'hidden';
     const stage = createStage(el);
     const g = stage.ctx;
 
-    let holeIdx = 0;
-    let world: World = createWorld(holes[0]);
-    let oldWorld: World | null = null;
+    const world: World = createWorld(hole);
     let phase: Phase = 'play';
     let phaseT = 0;
     let strokes = 0;
-    let holeRecorded = false;
     let shotInFlight = false;
     let finished = false;
-    const results: number[] = [];
     let banner = { text: '', sub: '', tone: 'good' as 'good' | 'bad' };
     let acc = 0;
     let sfxCooldown = 0;
     let hintAlpha = 1;
     let everShot = false;
     const fx: Fx = { time: 0, pop: [], sink: null, particles: [], aim: null };
-    let oldFx: Fx | null = null;
     const drag = { active: false, sx: 0, sy: 0, cx: 0, cy: 0 };
 
     const dragPower = () => Math.min(1, Math.hypot(drag.cx - drag.sx, drag.cy - drag.sy) / DRAG_MAX_PX);
 
-    const pushHud = () => {
-      const total = results.reduce((a, b) => a + b, 0) + (holeRecorded ? 0 : strokes);
-      ctx.onHud({ score: strokesText(total), status: `Hole ${holeIdx + 1} / ${holes.length} · Par ${holes[holeIdx].par}` });
-    };
+    const pushHud = () => ctx.onHud({ score: strokesText(strokes), status: `Par ${hole.par}` });
     pushHud();
 
     const canAim = () => phase === 'play' && !world.moving && !world.sunk && !shotInFlight;
@@ -86,16 +75,12 @@ const game: GameModule = {
     };
 
     const startBanner = (sunk: boolean) => {
-      const hole = holes[holeIdx];
-      const final = sunk ? strokes : MAX_STROKES;
-      strokes = final;
-      results.push(final);
-      holeRecorded = true;
+      strokes = sunk ? strokes : MAX_STROKES;
       phase = 'banner';
       phaseT = 0;
       if (sunk) {
-        banner = { text: scoreLabel(final, hole.par), sub: strokesText(final), tone: 'good' };
-        if (final === 1 || final < hole.par) {
+        banner = { text: scoreLabel(strokes, hole.par), sub: strokesText(strokes), tone: 'good' };
+        if (strokes === 1 || strokes < hole.par) {
           sfx.great();
           confetti(hole.cup.x, hole.cup.y, 70);
         } else {
@@ -110,33 +95,19 @@ const game: GameModule = {
       pushHud();
     };
 
-    const beginTransition = () => {
-      oldWorld = world;
-      oldFx = { ...fx, particles: [], aim: null, sink: fx.sink === null ? null : 1 };
-      holeIdx++;
-      world = createWorld(holes[holeIdx]);
-      fx.pop = [];
-      fx.sink = null;
-      fx.particles = [];
-      strokes = 0;
-      holeRecorded = false;
-      shotInFlight = false;
-      phase = 'transition';
-      phaseT = 0;
-      acc = 0;
-      pushHud();
-    };
-
     const finish = () => {
       if (finished) return;
       finished = true;
       phase = 'done';
-      const total = results.reduce((a, b) => a + b, 0);
-      const par = holes.reduce((a, h) => a + h.par, 0);
+      const res = resultLabel(strokes, hole.par);
       sfx.done();
-      ctx.onFinish(total, {
-        summary: `${strokesText(total)} · ${parText(total, par)}`,
-        stats: [...results.map((r, i) => ({ label: `Hole ${i + 1}`, value: String(r) })), { label: 'Par', value: String(par) }],
+      ctx.onFinish(strokes, {
+        summary: `${strokesText(strokes)} · ${res}`,
+        stats: [
+          { label: 'Strokes', value: String(strokes) },
+          { label: 'Par', value: String(hole.par) },
+          { label: 'Result', value: res },
+        ],
       });
     };
 
@@ -244,16 +215,7 @@ const game: GameModule = {
         fx.sink = Math.min(1, phaseT / 0.35);
         if (phaseT >= 0.45) startBanner(true);
       } else if (phase === 'banner') {
-        if (phaseT >= BANNER_S) {
-          if (holeIdx >= holes.length - 1) finish();
-          else beginTransition();
-        }
-      } else if (phase === 'transition') {
-        if (phaseT >= TRANSITION_S) {
-          oldWorld = null;
-          oldFx = null;
-          phase = 'play';
-        }
+        if (phaseT >= BANNER_S) finish();
       }
 
       // aim
@@ -266,15 +228,9 @@ const game: GameModule = {
       // draw
       drawBackground(g, W, H);
       const view = computeView(W, H);
-      if (phase === 'transition' && oldWorld && oldFx) {
-        const e = ease(Math.min(1, phaseT / TRANSITION_S));
-        drawHole(g, oldWorld, view, -W * e, oldFx);
-        drawHole(g, world, view, W * (1 - e), fx);
-      } else {
-        drawHole(g, world, view, 0, fx);
-      }
+      drawHole(g, world, view, 0, fx);
       if (fx.aim) drawPowerBar(g, W, H, fx.aim.power);
-      else if (holeIdx === 0 && phase === 'play') drawHint(g, W, H, 'Drag back anywhere to aim, release to putt', hintAlpha);
+      else if (phase === 'play') drawHint(g, W, H, 'Drag back anywhere to aim, release to putt', hintAlpha);
       if (phase === 'banner' || phase === 'done') drawBanner(g, W, H, banner.text, banner.sub, phaseT, banner.tone);
     });
 
