@@ -344,6 +344,8 @@ describe('every hole is completable', () => {
       expect(w.sunk).toBe(true);
       expect(r!.strokes).toBeGreaterThanOrEqual(2);
       expect(r!.strokes).toBeLessThanOrEqual(MAX_STROKES);
+      // regression guard: an idealized player must beat par by at least one stroke
+      expect(r!.strokes).toBeLessThanOrEqual(h.par - 1);
     }, 180_000);
   }
 });
