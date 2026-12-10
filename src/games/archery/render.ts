@@ -2,7 +2,7 @@
 import { roundRect, theme } from '../../core/theme';
 import { mulberry32 } from '../../core/seed';
 import type { EndConfig, Vec, Wind } from './sim';
-import { AIM_SECS, ARROWS_PER_END, ENDS, reticleSpan, ringRadius, windGlyph } from './sim';
+import { AIM_SECS, cameraMatrix, reticleSpan, ringRadius, windGlyph, windTier } from './sim';
 
 const C = theme.color;
 const FONT = theme.font.display;
@@ -19,15 +19,16 @@ export interface Layout {
   base: number;
 }
 
-/** Perspective-ish placement: farther targets are smaller and sit closer to the horizon. */
+/** Face radius as a fraction of min(w,h): 11% at 30m down to 7% at 70m+. */
+export function faceFraction(distance: number): number {
+  return Math.max(0.07, Math.min(0.11, 0.11 - (0.04 * (distance - 30)) / 40));
+}
+
+/** Far, small target just below the horizon; farther ends are smaller. */
 export function layout(w: number, h: number, distance: number): Layout {
-  const baseR = Math.min(w * 0.32, h * 0.2);
-  const R = Math.max(26, baseR * Math.pow(30 / distance, 0.75));
-  const hy = h * 0.27;
-  const base0 = hy + h * 0.31 * Math.pow(30 / distance, 0.9);
-  let cy = base0 - 1.45 * R;
-  cy = Math.max(cy, R + 80);
-  cy = Math.min(cy, Math.max(R + 80, h * 0.55));
+  const R = faceFraction(distance) * Math.min(w, h);
+  const hy = h * 0.34;
+  const cy = hy + R * 0.1;
   return { cx: w / 2, cy, R, hy, base: cy + 1.45 * R };
 }
 
@@ -53,6 +54,10 @@ export interface View {
   h: number;
   t: number;
   particles: Particle[];
+  /** Shot camera zoom 0 (far) .. 1 (close-up). */
+  zoom: number;
+  /** First-person bow limb slide 0 (hidden) .. 1 (up). */
+  bowSlide: number;
   end: EndConfig;
   endIdx: number;
   /** 0-based arrow index in the current end (the one being shot / just shot). */
@@ -84,9 +89,12 @@ export interface View {
 // ---- small helpers -------------------------------------------------------------
 type G = CanvasRenderingContext2D;
 
+/** Current camera scale; fixed-px outlines are eased by sqrt so zoomed outlines stay cartoon-thin. */
+let camS = 1;
+
 function ink(g: G, lw: number = theme.outline) {
   g.strokeStyle = C.ink;
-  g.lineWidth = lw;
+  g.lineWidth = lw / Math.sqrt(camS);
   g.lineJoin = 'round';
   g.lineCap = 'round';
 }
@@ -171,13 +179,14 @@ function drawGround(g: G, v: View, L: Layout) {
   // field
   g.fillStyle = C.grass;
   g.fillRect(0, L.hy + 4, w, h - L.hy);
-  // converging lane stripes
+  // converging lane stripes: they meet at a vanishing point at the target's base
   const vx = w / 2;
+  const vy = L.base;
   const n = 8;
   for (let i = -n; i < n; i += 2) {
     g.beginPath();
-    g.moveTo(vx + i * 6, L.hy + 4);
-    g.lineTo(vx + (i + 1) * 6, L.hy + 4);
+    g.moveTo(vx + i * 2, vy);
+    g.lineTo(vx + (i + 1) * 2, vy);
     g.lineTo(vx + (i + 1) * (w / n) * 0.55, h);
     g.lineTo(vx + i * (w / n) * 0.55, h);
     g.closePath();
@@ -189,9 +198,9 @@ function drawGround(g: G, v: View, L: Layout) {
   g.lineCap = 'round';
   for (const f of [-1.05, -0.38, 0.38, 1.05]) {
     g.beginPath();
-    g.moveTo(vx + f * 14, L.hy + 6);
+    g.moveTo(vx + f * 6, vy);
     g.lineTo(vx + f * w * 0.62, h + 10);
-    g.lineWidth = 3;
+    g.lineWidth = 3 / Math.sqrt(camS);
     g.stroke();
   }
   // hedges on the horizon
@@ -276,7 +285,8 @@ function drawFlag(g: G, v: View, L: Layout) {
   const wind = v.wind;
   const side = L.cx + L.R * 1.3 > w - 24 ? -1 : 1;
   const px = L.cx + side * L.R * 1.3;
-  const top = L.base - Math.max(60, L.R * 1.35);
+  const k = L.R / 40;
+  const top = L.base - L.R * 2.2;
   g.beginPath();
   g.moveTo(px, L.base);
   g.lineTo(px, top);
@@ -287,19 +297,19 @@ function drawFlag(g: G, v: View, L: Layout) {
   g.stroke();
   const wx = wind.speed * 2 * Math.cos(wind.angle);
   const dir = wx >= 0 ? 1 : -1;
-  const len = 10 + Math.abs(wx) * 3.2;
-  const droop = Math.max(0, 7 - Math.abs(wx));
+  const len = (10 + Math.abs(wx) * 3.2) * k;
+  const droop = Math.max(0, 7 - Math.abs(wx)) * k;
   const flutter = 1 + wind.speed * 0.44;
   const pts = 7;
   const top2: [number, number][] = [];
   const bot2: [number, number][] = [];
   for (let i = 0; i <= pts; i++) {
     const f = i / pts;
-    const wave = Math.sin(t * (4 + wind.speed * 1.6) - f * 5) * flutter * f;
+    const wave = Math.sin(t * (4 + wind.speed * 1.6) - f * 5) * flutter * f * k;
     const x = px + dir * len * f;
     const y = top + 2 + droop * f * f + wave;
     top2.push([x, y]);
-    bot2.push([x, y + 11 * (1 - f * 0.85)]);
+    bot2.push([x, y + 11 * k * (1 - f * 0.85)]);
   }
   g.beginPath();
   g.moveTo(top2[0][0], top2[0][1]);
@@ -307,21 +317,6 @@ function drawFlag(g: G, v: View, L: Layout) {
   for (let i = bot2.length - 1; i >= 0; i--) g.lineTo(bot2[i][0], bot2[i][1]);
   g.closePath();
   fillStroke(g, C.coral, 2.5);
-}
-
-function drawSign(g: G, v: View, L: Layout) {
-  const side = L.cx + L.R * 1.3 > v.w - 24 ? 1 : -1;
-  const x = L.cx + side * L.R * 1.25;
-  const y = L.base + 14;
-  const label = `${v.end.distance}m`;
-  g.font = `700 14px ${FONT}`;
-  const tw = g.measureText(label).width + 16;
-  g.fillStyle = C.ink;
-  roundRect(g, x - tw / 2, y - 10 + 3, tw, 22, 7);
-  g.fill();
-  roundRect(g, x - tw / 2, y - 10, tw, 22, 7);
-  fillStroke(g, C.sand, 2.5);
-  text(g, label, x, y + 1, 14, C.ink);
 }
 
 function stuckArrow(g: G, sx: number, sy: number, R: number, age: number) {
@@ -364,19 +359,22 @@ function popText(ring: number) {
   return { s: String(ring), c: '#FFFFFF' };
 }
 
-function drawPop(g: G, p: StuckArrow, L: Layout) {
+function drawPop(g: G, p: StuckArrow, v: View, L: Layout, cam: { a: number; e: number; f: number }) {
   const a = p.age;
-  if (a > 1.2) return;
-  const sx = L.cx + p.x * L.R;
-  const sy = L.cy - p.y * L.R;
+  if (a > 1.7) return;
+  let sx = cam.e + cam.a * (L.cx + p.x * L.R);
+  let sy = cam.f + cam.a * (L.cy - p.y * L.R);
+  sx = Math.max(40, Math.min(v.w - 40, sx));
+  sy = Math.max(60, Math.min(v.h - 60, sy));
   const sc = a < 0.18 ? 0.4 + (a / 0.18) * 0.9 + Math.sin((a / 0.18) * Math.PI) * 0.25 : 1.3 - Math.min(0.3, (a - 0.18) * 0.4);
-  const alpha = a > 0.8 ? Math.max(0, 1 - (a - 0.8) / 0.4) : 1;
+  const alpha = a > 1.3 ? Math.max(0, 1 - (a - 1.3) / 0.4) : 1;
   const { s, c } = popText(p.ring);
+  const label = p.ring === 0 ? s : `+${s}`;
   g.save();
   g.globalAlpha = alpha;
-  g.translate(sx, sy - 26 - a * 34);
+  g.translate(sx, sy - 30 - Math.min(a, 0.5) * 30);
   g.scale(sc, sc);
-  text(g, s, 0, 0, 34, c, 'center', 7);
+  text(g, label, 0, 0, p.ring === 0 ? 40 : 48, c, 'center', 8);
   g.restore();
 }
 
@@ -413,66 +411,32 @@ function bowGeom(v: View) {
   return { cx, by, span, tipY: by - 36 };
 }
 
-function drawBow(g: G, v: View, L: Layout, showArrow: boolean) {
-  const b = bowGeom(v);
-  const pull = v.phase === 'drawing' ? v.draw * 36 : 0;
-  const nock = { x: b.cx, y: b.tipY + pull };
-  // limbs
+/** First-person bow limb sliding up from the bottom-right edge while drawing. */
+function drawBowLimb(g: G, v: View) {
+  const sl = v.bowSlide;
+  if (sl <= 0.01) return;
+  const { w, h } = v;
+  const e = 1 - Math.pow(1 - sl, 3);
+  const dy = (1 - e) * h * 0.35;
+  const dx = (1 - e) * w * 0.2;
+  g.save();
+  g.translate(dx, dy);
   g.beginPath();
-  g.moveTo(b.cx - b.span / 2, b.tipY);
-  g.quadraticCurveTo(b.cx, b.by + 46, b.cx + b.span / 2, b.tipY);
-  ink(g, 13);
+  g.moveTo(w * 1.02, h * 1.02);
+  g.quadraticCurveTo(w * 0.8, h * 0.98, w * 0.7, h * 0.74);
+  ink(g, 16);
   g.stroke();
   g.strokeStyle = C.wood;
-  g.lineWidth = 7;
+  g.lineWidth = 10;
   g.stroke();
   // string
   g.beginPath();
-  g.moveTo(b.cx - b.span / 2, b.tipY);
-  g.lineTo(nock.x, nock.y);
-  g.lineTo(b.cx + b.span / 2, b.tipY);
+  g.moveTo(w * 0.7, h * 0.74);
+  g.lineTo(w * 0.55 - e * 14, h * 1.02);
   g.strokeStyle = C.ink;
   g.lineWidth = 2.5;
   g.stroke();
-  if (!showArrow) return;
-  // arrow on the string, pointing toward the reticle
-  const rx = L.cx + v.aim.x * L.R;
-  const ry = L.cy - v.aim.y * L.R;
-  let dx = rx - nock.x;
-  let dy = ry - nock.y;
-  const dl = Math.hypot(dx, dy) || 1;
-  dx /= dl;
-  dy /= dl;
-  const alen = Math.min(150, dl * 0.5);
-  const tipx = nock.x + dx * alen;
-  const tipy = nock.y + dy * alen;
-  g.beginPath();
-  g.moveTo(nock.x, nock.y);
-  g.lineTo(tipx, tipy);
-  ink(g, 8);
-  g.stroke();
-  g.strokeStyle = C.wood;
-  g.lineWidth = 4;
-  g.stroke();
-  // head
-  const ang = Math.atan2(dy, dx);
-  g.beginPath();
-  g.moveTo(tipx + dx * 14, tipy + dy * 14);
-  g.lineTo(tipx + Math.cos(ang + 2.5) * 11, tipy + Math.sin(ang + 2.5) * 11);
-  g.lineTo(tipx + Math.cos(ang - 2.5) * 11, tipy + Math.sin(ang - 2.5) * 11);
-  g.closePath();
-  fillStroke(g, '#DDE3F2', 2.5);
-  // fletching
-  for (const s of [-1, 1]) {
-    g.beginPath();
-    g.moveTo(nock.x + dx * 4, nock.y + dy * 4);
-    g.lineTo(nock.x + dx * 24 + Math.cos(ang + (s * Math.PI) / 2) * 8, nock.y + dy * 24 + Math.sin(ang + (s * Math.PI) / 2) * 8);
-    ink(g, 7);
-    g.stroke();
-    g.strokeStyle = C.coral;
-    g.lineWidth = 3.5;
-    g.stroke();
-  }
+  g.restore();
 }
 
 /** Timer ring geometry: centred on the (lagged) reticle, small, clamped on-screen. */
@@ -613,7 +577,9 @@ function drawFlight(g: G, v: View, L: Layout) {
 }
 
 // ---- HUD overlays ---------------------------------------------------------------
-function drawWindPanel(g: G, v: View) {
+const WIND_TIER_COLOR = { low: '#8C93B5', mid: '#F2A100', high: '#E03A48' } as const;
+
+function drawWindPanel(g: G, v: View, L: Layout) {
   const { wind, prevWind } = v;
   const p = Math.max(0, Math.min(1, v.windT / 0.7));
   const e = 1 - Math.pow(1 - p, 3);
@@ -623,13 +589,14 @@ function drawWindPanel(g: G, v: View) {
   const pw = 128;
   const ph = 34;
   const x = v.w / 2 - (pw + 40) / 2;
-  const y = 12;
+  const y = Math.max(8, L.cy - L.R - 14 - ph - theme.shadowY);
   panel(g, x, y, pw, ph, spinning ? '#FFF1C9' : '#FFFFFF');
   const bump = spinning ? 1 + 0.08 * Math.sin(p * Math.PI * 6) : 1;
+  text(g, 'WIND', x + 12, y + ph / 2 + 1, 14, C.inkSoft, 'left');
   g.save();
-  g.translate(x + pw / 2, y + ph / 2 + 1);
+  g.translate(x + pw - 12, y + ph / 2 + 1);
   g.scale(bump, bump);
-  text(g, `WIND ${sp.toFixed(1)}`, 0, 0, 18, C.ink);
+  text(g, sp.toFixed(1), 0, 0, 22, WIND_TIER_COLOR[windTier(sp)], 'right', 3);
   g.restore();
   // direction icon
   const ix = x + pw + 22;
@@ -644,21 +611,14 @@ function drawWindPanel(g: G, v: View) {
   arrowGlyph(g, ix, iy, 22, -ang, 5, C.coral);
 }
 
-function drawEndPanel(g: G, v: View) {
-  const pw = 84;
-  const ph = 58;
-  const x = 10;
-  const y = 10;
-  panel(g, x, y, pw, ph);
-  text(g, `End ${v.endIdx + 1}/${ENDS}`, x + pw / 2, y + 13, 12, C.inkSoft);
-  text(g, `${v.end.distance}m`, x + pw / 2, y + 31, 20, C.ink);
-  for (let i = 0; i < ARROWS_PER_END; i++) {
-    const left = i >= v.arrowIdx + (v.phase === 'landed' || v.phase === 'flying' || v.phase === 'finished' ? 1 : 0);
-    const px = x + pw / 2 + (i - 1) * 16;
-    g.beginPath();
-    g.arc(px, y + 48, 4.5, 0, TAU);
-    fillStroke(g, left ? C.coral : '#D5D9E8', 2);
-  }
+/** Distance tag in the bottom-left corner. */
+function drawDistanceTag(g: G, v: View) {
+  const w = 66;
+  const h = 32;
+  const x = 12;
+  const y = v.h - h - 12 - theme.shadowY;
+  panel(g, x, y, w, h, C.danger);
+  text(g, `${v.end.distance}m`, x + w / 2, y + h / 2 + 1, 20, '#FFFFFF');
 }
 
 function drawBanner(g: G, v: View) {
@@ -680,19 +640,27 @@ function drawBanner(g: G, v: View) {
 
 export function render(g: G, v: View) {
   const L = layout(v.w, v.h, v.end.distance);
+  const cam = cameraMatrix(v.zoom, L.R, L.cx, L.cy, v.w, v.h);
   g.clearRect(0, 0, v.w, v.h);
+
+  // ---- scene, drawn under the shot camera (scale + translate about the target) ----
+  g.save();
+  g.translate(cam.e, cam.f);
+  g.scale(cam.a, cam.a);
+  camS = cam.a;
   drawSky(g, v, L);
   drawGround(g, v, L);
   drawFlag(g, v, L);
   drawTarget(g, L);
-  drawSign(g, v, L);
   for (const s of v.stuck) stuckArrow(g, L.cx + s.x * L.R, L.cy - s.y * L.R, L.R, s.age);
-  if (v.pop) drawPop(g, v.pop, L);
+  g.restore();
+  camS = 1;
+
   drawParticles(g, v);
+  if (v.pop) drawPop(g, v.pop, v, L, cam);
 
   const aiming = v.phase === 'drawing';
-  if (v.phase !== 'banner' && v.phase !== 'finished') drawBow(g, v, L, aiming || v.phase === 'ready');
-  else if (v.phase === 'finished') drawBow(g, v, L, false);
+  drawBowLimb(g, v);
   if (v.phase === 'flying' && v.flight) drawFlight(g, v, L);
   if (aiming && v.reticleAlpha > 0) drawReticle(g, v, L);
   if (aiming) {
@@ -700,20 +668,24 @@ export function render(g: G, v: View) {
     drawMeter(g, v);
   }
 
-  drawWindPanel(g, v);
-  drawEndPanel(g, v);
+  g.save();
+  g.globalAlpha = 1 - v.zoom;
+  drawWindPanel(g, v, L);
+  g.restore();
+  drawDistanceTag(g, v);
 
   if (v.hint && v.phase === 'ready') {
     const a = 0.6 + 0.4 * Math.sin(v.t * 4);
     g.save();
     g.globalAlpha = a;
-    text(g, 'Hold to draw · drag to aim · release to shoot', v.w / 2, v.h * 0.6, 15, '#FFFFFF', 'center', 5);
+    text(g, 'Hold to draw · drag to aim · release to shoot', v.w / 2, v.h * 0.66, 15, '#FFFFFF', 'center', 5);
     g.restore();
   }
   if (v.phase === 'landed' && v.endTotal !== null && v.phaseT > 0.5) {
-    const w = 130;
-    panel(g, v.w / 2 - w / 2, v.h * 0.62, w, 40, '#FFF6E9');
-    text(g, `End ${v.endIdx + 1}: ${v.endTotal} pts`, v.w / 2, v.h * 0.62 + 21, 17, C.ink);
+    const w = 140;
+    const y = v.h * 0.84;
+    panel(g, v.w / 2 - w / 2, y, w, 40, '#FFF6E9');
+    text(g, `End ${v.endIdx + 1}: ${v.endTotal} pts`, v.w / 2, y + 21, 17, C.ink);
   }
   if (v.phase === 'banner') drawBanner(g, v);
 }

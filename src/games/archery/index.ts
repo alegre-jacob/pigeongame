@@ -10,7 +10,9 @@ import {
   flightTime,
   genConditions,
   impactPoint,
+  LANDED_SECS,
   aimTarget,
+  cameraZoom,
   holdState,
   springStep,
   releaseOutcome,
@@ -25,8 +27,6 @@ import { BANNER_SECS, layout, makeParticles, render } from './render';
 import type { Phase, StuckArrow, View } from './render';
 
 const AIM_LIMIT = 2.6; // tu, keeps the reticle on-screen-ish
-const LAND_HOLD = 1.0;
-const LAND_HOLD_END = 1.7;
 
 function mount(el: HTMLElement, ctx: GameContext): () => void {
   const stage = createStage(el);
@@ -61,6 +61,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let flightDur = 0.8;
   let impact: Vec = { x: 0, y: 0 };
   let landSfx = false;
+  let bowSlide = 0;
 
   const setPhase = (p: Phase) => {
     phase = p;
@@ -199,6 +200,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   // ---- loop ----
   const stop = startLoop((dt) => {
     time += dt;
+    bowSlide = Math.max(0, Math.min(1, bowSlide + (phase === 'drawing' ? dt : -dt * 1.5) / 0.3));
     phaseT += dt;
     const e = ends[endIdx];
     const w = stage.width;
@@ -236,8 +238,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         else if (sc.ring >= 6) sfx.good();
         else sfx.bad();
       }
-      const lastOfEnd = arrowIdx === ARROWS_PER_END - 1;
-      if (phaseT >= (lastOfEnd ? LAND_HOLD_END : LAND_HOLD)) advance();
+      if (phaseT >= LANDED_SECS) advance();
     }
 
     const view: View = {
@@ -245,6 +246,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       h,
       t: time,
       particles,
+      zoom: phase === 'landed' ? cameraZoom(phaseT) : 0,
+      bowSlide,
       end: ends[endIdx],
       wind: curWind(),
       prevWind,

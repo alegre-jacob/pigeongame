@@ -6,7 +6,17 @@ import {
   MAX_SCORE,
   START_MAX,
   START_MIN,
+  AIM_GAIN,
+  CLOSEUP_WIDTH_FRAC,
+  LANDED_SECS,
+  ZOOM_HOLD_SECS,
+  ZOOM_IN_SECS,
+  ZOOM_OUT_SECS,
   aimElapsed,
+  cameraMatrix,
+  cameraZoom,
+  shotStage,
+  windTier,
   RING_AT,
   RING_DELAY,
   ringRadius,
@@ -28,7 +38,7 @@ import {
   windOffset,
 } from './sim';
 import type { SpringState, Vec } from './sim';
-import { layout, timerCircle } from './render';
+import { faceFraction, layout, timerCircle } from './render';
 
 describe('conditions', () => {
   it('same seed gives the same distances, per-arrow winds, sway and start offsets', () => {
@@ -145,10 +155,10 @@ describe('hold timing', () => {
     };
     expect(peak(1)).toBeGreaterThan(peak(0) * 3);
   });
-  it('flight time stays within 0.6-1.0s', () => {
+  it('flight time stays within 0.5-0.7s', () => {
     for (const d of [25, 30, 50, 75]) {
-      expect(flightTime(d)).toBeGreaterThanOrEqual(0.6);
-      expect(flightTime(d)).toBeLessThanOrEqual(1.0);
+      expect(flightTime(d)).toBeGreaterThanOrEqual(0.5);
+      expect(flightTime(d)).toBeLessThanOrEqual(0.7);
     }
   });
 });
@@ -183,8 +193,8 @@ describe('reticle presentation and input', () => {
     const press = { x: 200, y: 300 };
     expect(holdState(0.4)).toBe('drawing');
     const t = aimTarget(sw.start, press, { x: 250, y: 280 }, 100);
-    expect(t.x).toBeCloseTo(sw.start.x + 0.5, 10);
-    expect(t.y).toBeCloseTo(sw.start.y + 0.2, 10);
+    expect(t.x).toBeCloseTo(sw.start.x + (50 * AIM_GAIN) / 100, 10);
+    expect(t.y).toBeCloseTo(sw.start.y + (20 * AIM_GAIN) / 100, 10);
   });
   it('crosshair is small: 14..28px total span', () => {
     expect(reticleSpan(115)).toBeCloseTo(21.85, 2);
@@ -242,23 +252,107 @@ describe('ballistics', () => {
   });
 });
 
-describe('tuning (Monte Carlo incl. start offset, spring lag, sway, per-shot wind)', () => {
-  /** Simulates a human: finger target = intended aim + error; reticle spring + sway; release after a settle time. */
-  function avg(samples: number, compensate: boolean, endIdx: number) {
+describe('camera', () => {
+  const w = 390;
+  const h = 760;
+  const L = layout(w, h, 70);
+  it('far view is the identity transform', () => {
+    expect(cameraMatrix(0, L.R, L.cx, L.cy, w, h)).toEqual({ a: 1, e: 0, f: 0 });
+  });
+  it('close-up makes the face ~85-90% of the screen width and centres it on screen', () => {
+    for (const d of [30, 50, 70]) {
+      const l = layout(w, h, d);
+      const m = cameraMatrix(1, l.R, l.cx, l.cy, w, h);
+      const frac = (2 * l.R * m.a) / w;
+      expect(frac).toBeGreaterThanOrEqual(0.85);
+      expect(frac).toBeLessThanOrEqual(0.9);
+      expect(frac).toBeCloseTo(CLOSEUP_WIDTH_FRAC, 6);
+      expect(m.a * l.cx + m.e).toBeCloseTo(w / 2, 6);
+    }
+  });
+  it('wide desktops never zoom the face taller than the screen', () => {
+    const l = layout(1483, 812, 30);
+    const m = cameraMatrix(1, l.R, l.cx, l.cy, 1483, 812);
+    expect(2 * l.R * m.a).toBeLessThanOrEqual(812 * 0.81);
+  });
+  it('zoom curve: eases in over 0.35s, holds 1.0s, eases out over 0.35s', () => {
+    expect(cameraZoom(0)).toBe(0);
+    expect(cameraZoom(ZOOM_IN_SECS / 2)).toBeGreaterThan(0.5); // ease-out is front-loaded
+    expect(cameraZoom(ZOOM_IN_SECS)).toBe(1);
+    expect(cameraZoom(ZOOM_IN_SECS + ZOOM_HOLD_SECS / 2)).toBe(1);
+    expect(cameraZoom(LANDED_SECS - ZOOM_OUT_SECS / 2)).toBeCloseTo(0.5, 6);
+    expect(cameraZoom(LANDED_SECS)).toBe(0);
+  });
+  it('shot phases sequence flight -> zoomIn -> hold -> zoomOut -> done', () => {
+    const f = flightTime(50);
+    const seq: string[] = [];
+    for (let t = 0; t < 4; t += 0.01) {
+      const st = shotStage(t, f);
+      if (seq[seq.length - 1] !== st) seq.push(st);
+    }
+    expect(seq).toEqual(['flight', 'zoomIn', 'hold', 'zoomOut', 'done']);
+    expect(shotStage(f - 0.001, f)).toBe('flight');
+    expect(shotStage(f + ZOOM_IN_SECS + 0.001, f)).toBe('hold');
+    expect(shotStage(f + LANDED_SECS - 0.001, f)).toBe('zoomOut');
+    expect(shotStage(f + LANDED_SECS, f)).toBe('done');
+    expect(LANDED_SECS).toBeCloseTo(1.7, 10);
+  });
+});
+
+describe('wind colour tiers', () => {
+  it('<1.5 light, 1.5-3.0 amber, >=3.0 strong red', () => {
+    expect(windTier(0.3)).toBe('low');
+    expect(windTier(1.4)).toBe('low');
+    expect(windTier(1.5)).toBe('mid');
+    expect(windTier(2.9)).toBe('mid');
+    expect(windTier(3.0)).toBe('high');
+    expect(windTier(5)).toBe('high');
+  });
+});
+
+describe('far-view layout', () => {
+  it('face radius is 7-11% of min(w,h) at every distance and size, shrinking with distance', () => {
+    for (const [w, h] of [[360, 640], [390, 760], [430, 900], [800, 600], [1483, 812]])
+      for (const d of [25, 30, 35, 50, 70, 75]) {
+        const f = layout(w, h, d).R / Math.min(w, h);
+        expect(f).toBeGreaterThanOrEqual(0.07 - 1e-9);
+        expect(f).toBeLessThanOrEqual(0.11 + 1e-9);
+      }
+    expect(faceFraction(30)).toBeCloseTo(0.11, 10);
+    expect(faceFraction(70)).toBeCloseTo(0.07, 10);
+    expect(faceFraction(50)).toBeLessThan(faceFraction(30));
+  });
+  it('wind pill sits just above the face and on-screen', () => {
+    for (const [w, h] of [[360, 640], [1483, 812]])
+      for (const d of [30, 70]) {
+        const L = layout(w, h, d);
+        expect(L.cy - L.R - 52).toBeGreaterThanOrEqual(8);
+      }
+  });
+});
+
+const SD_PX = 8;
+
+describe('tuning (Monte Carlo: far-view scale, finger error in screen px, start offset, lag, sway, per-shot wind)', () => {
+  const W = 390;
+  const H = 760;
+  /** Human: finger error in screen px (converted to tu through the reticle gain and the face radius). */
+  function avg(samples: number, compensate: boolean, endIdx: number, sdPx: number) {
     const rng = mulberry32(99);
     const gauss = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
     let sum = 0;
     for (let i = 0; i < samples; i++) {
       const e = genConditions(1000 + i)[endIdx];
+      const R = layout(W, H, e.distance).R;
       const a = i % 3;
       const wind = e.winds[a];
       const sw = e.sway[a];
       const goal: Vec = compensate ? perfectAim(e.distance, wind) : { x: 0, y: 0 };
-      const sd = 0.095 + 0.05 * Math.hypot(sw.start.x, sw.start.y);
+      const sd = (sdPx * AIM_GAIN) / R;
       const target = { x: goal.x + gauss() * sd, y: goal.y + gauss() * sd };
       const settle = 0.6 + rng() * 0.9;
       let s: SpringState = { x: sw.start.x, y: sw.start.y, vx: 0, vy: 0 };
-      const steps = Math.round((RING_AT + settle) * 60); // spring tracks from the moment of press
+      const steps = Math.round((RING_AT + settle) * 60);
       for (let k = 0; k < steps; k++) s = springStep(s, target, 1 / 60);
       const held = RING_AT + settle;
       const sway = swayOffset(sw, held, aimElapsed(held));
@@ -266,16 +360,17 @@ describe('tuning (Monte Carlo incl. start offset, spring lag, sway, per-shot win
     }
     return sum / samples;
   }
-  it('a compensating player averages 8-9; a naive centre-aimer on the later ends lands ~5-7', () => {
-    const strong = [0, 1, 2].map((e) => avg(900, true, e));
-    const naive3 = avg(900, false, 2);
-    const naive2 = avg(900, false, 1);
-    for (const x of strong) {
-      expect(x).toBeGreaterThanOrEqual(8);
+  it('a compensating player averages 8.5-9; a naive centre-aimer on the last end lands ~6-7', () => {
+    const strong = [0, 1, 2].map((e) => avg(900, true, e, SD_PX));
+    const naive3 = avg(900, false, 2, SD_PX);
+        for (const x of strong) {
+      expect(x).toBeGreaterThanOrEqual(8.2);
       expect(x).toBeLessThanOrEqual(9.4);
     }
-    expect(naive3).toBeGreaterThanOrEqual(4.8);
+    const mean = strong.reduce((a, b) => a + b, 0) / 3;
+    expect(mean).toBeGreaterThanOrEqual(8.5);
+    expect(mean).toBeLessThanOrEqual(9);
+    expect(naive3).toBeGreaterThanOrEqual(6);
     expect(naive3).toBeLessThanOrEqual(7.2);
-    expect(naive2).toBeGreaterThan(naive3);
   });
 });

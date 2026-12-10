@@ -22,7 +22,7 @@ export const RING_AT = DRAW_SECS + RING_DELAY;
 /** Ring appears this long after full draw; time from ring appearing to auto-fire. */
 export const AIM_SECS = 3.5;
 /** Reticle px moved per finger/mouse px. */
-export const AIM_GAIN = 1.0;
+export const AIM_GAIN = 0.6;
 
 // ---- ballistics (tuned, see report) ------------------------------------------
 /** Target-units of drift per (wind unit * metre). Displayed wind 4.0 at 70m ~ 0.5 tu (ring 5/6). Linear in the displayed number. */
@@ -170,7 +170,7 @@ export function ringVisible(held: number): boolean {
 }
 /** Timer ring radius (px): 2.75x the reticle half-span (~30-40px on phones), capped at 45. */
 export function ringRadius(R: number): number {
-  return Math.min(45, (reticleSpan(R) / 2) * 2.75);
+  return Math.max(24, Math.min(45, (reticleSpan(R) / 2) * 2.75));
 }
 /** What releasing at this moment does. */
 export function releaseOutcome(held: number): 'cancel' | 'fire' {
@@ -208,9 +208,64 @@ export function perfectAim(distance: number, wind: Wind): Vec {
   return { x: -w.x, y: -w.y };
 }
 
-/** Flight time in seconds: ~0.65 at 30m up to ~0.85 at 70m. */
+/** Flight time in seconds: ~0.54 at 30m up to ~0.65 at 70m (clamped 0.5-0.7). */
 export function flightTime(distance: number): number {
-  return Math.max(0.6, Math.min(1.0, 0.45 + distance / 175));
+  return Math.max(0.5, Math.min(0.7, 0.45 + distance / 350));
+}
+
+// ---- shot camera: flight (far view) -> zoom in -> hold -> zoom out -> ready --------
+export const ZOOM_IN_SECS = 0.35;
+export const ZOOM_HOLD_SECS = 1.0;
+export const ZOOM_OUT_SECS = 0.35;
+/** Total time between impact and the next arrow being ready. */
+export const LANDED_SECS = ZOOM_IN_SECS + ZOOM_HOLD_SECS + ZOOM_OUT_SECS;
+/** Face width fraction of the screen in the close-up. */
+export const CLOSEUP_WIDTH_FRAC = 0.88;
+/** Close-up never makes the face taller than this fraction of the screen height (wide desktops). */
+export const CLOSEUP_HEIGHT_FRAC = 0.8;
+
+export type ShotStage = 'flight' | 'zoomIn' | 'hold' | 'zoomOut' | 'done';
+/** Stage `t` seconds after release, for a flight of `flightDur` seconds. */
+export function shotStage(t: number, flightDur: number): ShotStage {
+  if (t < flightDur) return 'flight';
+  const u = t - flightDur;
+  if (u < ZOOM_IN_SECS) return 'zoomIn';
+  if (u < ZOOM_IN_SECS + ZOOM_HOLD_SECS) return 'hold';
+  if (u < LANDED_SECS) return 'zoomOut';
+  return 'done';
+}
+/** Camera zoom amount 0 (far view) .. 1 (close-up), `u` seconds after impact. */
+export function cameraZoom(u: number): number {
+  if (u <= 0) return 0;
+  if (u < ZOOM_IN_SECS) {
+    const k = u / ZOOM_IN_SECS;
+    return 1 - Math.pow(1 - k, 3); // ease-out
+  }
+  if (u < ZOOM_IN_SECS + ZOOM_HOLD_SECS) return 1;
+  const k = (u - ZOOM_IN_SECS - ZOOM_HOLD_SECS) / ZOOM_OUT_SECS;
+  if (k >= 1) return 0;
+  return 1 - k * k * (3 - 2 * k); // smoothstep out
+}
+/**
+ * Camera matrix mapping scene (x,y) -> screen (a*x + e, a*y + f): a uniform scale about the
+ * target centre, blending the centre toward the screen's upper-middle at full zoom.
+ * zoom = 0 is the identity.
+ */
+export function cameraMatrix(zoom: number, R: number, cx: number, cy: number, w: number, h: number) {
+  const full = Math.min(CLOSEUP_WIDTH_FRAC * w, CLOSEUP_HEIGHT_FRAC * h) / (2 * R);
+  const a = 1 + (full - 1) * zoom;
+  const px = cx + (w / 2 - cx) * zoom;
+  const py = cy + (h * 0.42 - cy) * zoom;
+  return { a, e: px - a * cx, f: py - a * cy };
+}
+
+export type WindTier = 'low' | 'mid' | 'high';
+/** Wind pill colour tier: < 1.5 light, 1.5..3.0 amber, >= 3.0 strong red. */
+export function windTier(speed: number): WindTier {
+  const s = Math.round(speed * 10) / 10;
+  if (s >= 3.0) return 'high';
+  if (s >= 1.5) return 'mid';
+  return 'low';
 }
 
 export interface ShotScore {
