@@ -48,7 +48,7 @@ const game: GameModule = {
     let sfxCooldown = 0;
     let hintAlpha = 1;
     let everShot = false;
-    const fx: Fx = { time: 0, pop: [], sink: null, particles: [], aim: null };
+    const fx: Fx = { time: 0, pop: [], gearPop: [], sink: null, particles: [], aim: null };
     const drag = { active: false, sx: 0, sy: 0, cx: 0, cy: 0 };
 
     const dragPower = () => Math.min(1, Math.hypot(drag.cx - drag.sx, drag.cy - drag.sy) / DRAG_MAX_PX);
@@ -123,6 +123,11 @@ const game: GameModule = {
             sfx.hit();
             sfxCooldown = now + 0.07;
           }
+        } else if (e.type === 'gear') {
+          fx.gearPop[e.index] = 1;
+          sfx.hit();
+          haptic(20);
+          sfxCooldown = fx.time + 0.07;
         } else if (e.type === 'wall') {
           if (now > sfxCooldown) {
             sfx.tick();
@@ -191,6 +196,7 @@ const game: GameModule = {
       handleEvents(fx.time);
 
       // anims
+      for (let i = 0; i < fx.gearPop.length; i++) if (fx.gearPop[i] > 0) fx.gearPop[i] = Math.max(0, fx.gearPop[i] - dt * 4);
       for (let i = 0; i < fx.pop.length; i++) if (fx.pop[i] > 0) fx.pop[i] = Math.max(0, fx.pop[i] - dt * 5);
       for (const p of fx.particles) {
         p.x += p.vx * dt;

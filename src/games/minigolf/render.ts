@@ -25,6 +25,8 @@ export interface Aim {
 
 export interface Fx {
   time: number;
+  /** Per-gear pulse 0..1. */
+  gearPop: number[];
   /** Per-bumper squash animation 0..1 (indexed like hole.bumpers). */
   pop: number[];
   /** 0..1 progress of the ball dropping into the cup, or null. */
@@ -123,7 +125,10 @@ function fillSolid(g: CanvasRenderingContext2D, pts: { x: number; y: number }[])
   g.stroke();
 }
 
-function drawGear(g: CanvasRenderingContext2D, x: number, y: number, r: number, angle: number) {
+function drawGear(g: CanvasRenderingContext2D, x0: number, y0: number, r0: number, angle: number, pop: number) {
+  const x = x0;
+  const y = y0;
+  const r = r0 * (1 + pop * 0.14);
   g.fillStyle = 'rgba(31,37,68,0.25)';
   g.beginPath();
   g.arc(x, y + 5, r, 0, Math.PI * 2);
@@ -308,7 +313,7 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, cam: Cam, W: num
   }
 
   // gears
-  for (const gr of h.gears) drawGear(g, gr.x, gr.y, gr.r, gearAngle(gr.period, gr.phase, w.time));
+  h.gears.forEach((gr, i) => drawGear(g, gr.x, gr.y, gr.r, gearAngle(gr.period, gr.phase, w.time), fx.gearPop[i] ?? 0));
 
   // flag
   const wave = Math.sin(fx.time * 5) * 2;

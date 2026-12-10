@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HOLES as ALL_HOLES, pickHole, type Hole } from './holes';
-import { BALL_R, DT, MAX_SPEED, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
+import { BALL_R, DT, MAX_BALL_SPEED, MAX_SPEED, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
 import { PAD, courseBox, scaleRange, stepCam, targetCam } from './camera';
 import { MAX_STROKES, resultLabel, scoreLabel } from './scoring';
 
@@ -108,8 +108,8 @@ describe('physics', () => {
 
   it('the cup pulls in a slow near-miss', () => {
     const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 200, y: 150 } };
-    const w = createWorld(h, { x: 214, y: 220 }); // offset 14 > CUP_R sideways
-    w.vx = 0; w.vy = -150; w.moving = true;
+    const w = createWorld(h, { x: 214, y: 200 }); // offset 14 > CUP_R sideways
+    w.vx = 0; w.vy = -80; w.moving = true;
     settle(w);
     expect(w.sunk).toBe(true);
   });
@@ -226,37 +226,49 @@ describe('gear', () => {
     tee: { x: 50, y: 50 }, cup: { x: 380, y: 380 },
     gears: [{ x: 200, y: 200, r: 30, period: 1, phase: 0 }],
   };
-  it('is solid: ball aimed through the centre bounces back', () => {
-    const w = createWorld(room, { x: 50, y: 200 });
-    shoot(w, 0, 0.8);
+  it('is a bouncer: a slow head-on hit leaves at >= ~380 u/s outward', () => {
+    const w = createWorld(room, { x: 120, y: 200 });
+    shoot(w, 0, 0.12); // ~80 u/s
     let minD = Infinity;
-    for (let i = 0; i < 240 * 2; i++) {
+    let outSpeed = 0;
+    for (let i = 0; i < 240 * 3; i++) {
       stepWorld(w);
       minD = Math.min(minD, Math.hypot(w.x - 200, w.y - 200));
+      if (w.vx < 0) {
+        outSpeed = Math.max(outSpeed, -w.vx);
+        break;
+      }
     }
     expect(minD).toBeGreaterThanOrEqual(30 + BALL_R - 0.5);
-    expect(w.x).toBeLessThan(200);
+    expect(outSpeed).toBeGreaterThanOrEqual(375);
+    expect(outSpeed).toBeLessThanOrEqual(MAX_BALL_SPEED + 1);
   });
-  it('adds tangential velocity from spin (counter-spinning gears deflect oppositely)', () => {
-    const run = (period: number) => {
-      const h: Hole = { ...room, gears: [{ x: 200, y: 200, r: 30, period, phase: 0 }] };
-      const w = createWorld(h, { x: 50, y: 200 });
-      shoot(w, 0, 0.5);
-      for (let i = 0; i < 240 * 0.8 && w.x < 400; i++) stepWorld(w);
-      return w.vy;
-    };
-    const cw = run(1);
-    const ccw = run(-1);
-    // Ball hits the left face (x=164). A clockwise (positive) gear moves that face upward (negative y).
-    expect(cw).toBeLessThan(-1);
-    expect(ccw).toBeGreaterThan(1);
+  it('fast hits are multiplied (x1.3) but capped', () => {
+    const w = createWorld(room, { x: 60, y: 200 });
+    shoot(w, 0, 0.5); // 340 u/s -> out ~ 440
+    for (let i = 0; i < 240 && w.vx >= 0; i++) stepWorld(w);
+    expect(-w.vx).toBeGreaterThanOrEqual(379);
+    expect(-w.vx).toBeLessThanOrEqual(MAX_BALL_SPEED + 1);
   });
-  it('stationary-equivalent gear (huge period) gives a symmetric straight bounce', () => {
-    const h: Hole = { ...room, gears: [{ x: 200, y: 200, r: 30, period: 1e9, phase: 0 }] };
-    const w = createWorld(h, { x: 50, y: 200 });
-    shoot(w, 0, 0.5);
-    for (let i = 0; i < 240 * 0.8; i++) stepWorld(w);
-    expect(Math.abs(w.vy)).toBeLessThan(0.5);
+  it('one contact gives one kick (cooldown) and emits a gear event', () => {
+    const w = createWorld(room, { x: 120, y: 200 });
+    shoot(w, 0, 0.12);
+    let kicks = 0;
+    for (let i = 0; i < 240; i++) {
+      stepWorld(w);
+      kicks += w.events.filter((e) => e.type === 'gear').length;
+      w.events.length = 0;
+    }
+    expect(kicks).toBe(1);
+  });
+  it('a ball trapped between a gear and a wall cannot be pumped forever', () => {
+    const trap: Hole = { ...room, boundary: [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 400 }, { x: 0, y: 400 }], gears: [{ x: 120, y: 200, r: 30, period: 3, phase: 0 }] };
+    const w = createWorld(trap, { x: 200, y: 200 });
+    shoot(w, Math.PI, 0.3);
+    const steps = settle(w, 30);
+    expect(w.moving).toBe(false);
+    expect(steps).toBeLessThan(30);
+    expect(w.escapes).toBe(0);
   });
 });
 
@@ -310,9 +322,15 @@ function solve(h: Hole, maxStrokes = MAX_STROKES): { strokes: number; path: stri
           const w: World = createWorld(h, { x: s.x, y: s.y, time: s.time });
           const ang = (a / ANG) * Math.PI * 2;
           shoot(w, ang, p);
-          settle(w, 20);
+          let contacts = 0;
+          for (let i = 0; w.moving && !w.sunk && i < 240 * 20; i++) {
+            stepWorld(w);
+            contacts += w.events.filter((e) => e.type !== 'rest' && e.type !== 'sunk').length;
+            w.events.length = 0;
+          }
           const path = [...s.path, `${ang}@${p}`];
-          if (w.sunk) return { strokes: stroke, path };
+          // A one-shot ace that needs 4+ ricochets is a luck shot, not a trivial hole: keep searching.
+          if (w.sunk && (stroke > 1 || contacts < 4)) return { strokes: stroke, path };
           if (w.escapes === 0) next.push({ x: w.x, y: w.y, time: w.time, path, d: Math.hypot(w.x - h.cup.x, w.y - h.cup.y) });
         }
       }

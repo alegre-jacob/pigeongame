@@ -8,8 +8,15 @@ export const STICK_R = 3;
 export const SLIDE_R = 2;
 export const BORDER_R = 0;
 export const GEAR_E = 0.8;
-/** Fraction of the tangential relative velocity a gear removes on contact (so the ball picks up the gear's spin). */
-export const GEAR_GRIP = 0.5;
+/** Bouncer: outgoing normal speed = max(incoming * GEAR_KICK, GEAR_MIN_OUT), capped by MAX_BALL_SPEED. */
+export const GEAR_KICK = 1.3;
+export const GEAR_MIN_OUT = 380;
+/** Seconds before the same gear can kick again (stops vibrating trapped balls). */
+export const GEAR_COOLDOWN = 0.15;
+/** Max boosted kicks per shot; further contacts are plain e=0.8 bounces so energy always decays. */
+export const GEAR_MAX_KICKS = 6;
+/** Fraction of the gear's surface (spin) velocity added to the outgoing ball: subtle. */
+export const GEAR_SPIN_ADD = 0.25;
 export const CUP_R = 10.5;
 export const WALL_E = 0.8;
 export const BUMPER_E = 1.1;
@@ -25,7 +32,7 @@ const REST_V = 12;
 const MAX_SHOT_TIME = 25;
 
 const FRICTION = {
-  grass: { k: 0.75, c: 55 },
+  grass: { k: 0.45, c: 32 },
   sand: { k: 3.2, c: 140 },
 };
 
@@ -49,6 +56,7 @@ export interface Seg {
 export type WorldEvent =
   | { type: 'wall'; strength: number }
   | { type: 'bump'; index: number; strength: number }
+  | { type: 'gear'; index: number; strength: number }
   | { type: 'sunk' }
   | { type: 'rest' }
   | { type: 'escape' };
@@ -80,6 +88,8 @@ export interface World {
   dyn: Seg[];
   mover: MoverGeom | null;
   events: WorldEvent[];
+  gearCool: number[];
+  gearKicks: number;
   restT: number;
   stallT: number;
   stallX: number;
@@ -180,6 +190,8 @@ export function createWorld(hole: Hole, at?: { x: number; y: number; time?: numb
     dyn: makeDyn(hole),
     mover: null,
     events: [],
+    gearCool: hole.gears.map(() => 0),
+    gearKicks: 0,
     restT: 0,
     stallT: 0,
     stallX: x,
@@ -208,6 +220,7 @@ export function shoot(w: World, angle: number, power: number) {
   w.vy = Math.sin(angle) * sp;
   w.moving = true;
   w.shotTime = 0;
+  w.gearKicks = 0;
   w.restT = 0;
   w.stallT = 0;
   w.stallX = w.x;
@@ -261,12 +274,15 @@ function collideSeg(w: World, s: Seg) {
 }
 
 /**
- * Gears are solid discs that spin about their centre. The ball bounces off them (restitution GEAR_E)
- * and the contact surface drags it: GEAR_GRIP of the tangential relative velocity is removed, so the
- * ball leaves with some of the gear's tangential (spin) velocity.
+ * Gears are high-energy spinning bouncers. On contact the ball's normal speed is replaced by
+ * max(incoming * GEAR_KICK, GEAR_MIN_OUT) (capped at MAX_BALL_SPEED), keeping its tangential motion plus
+ * a little (GEAR_SPIN_ADD) of the gear's surface velocity. A per-gear cooldown gives one kick per contact,
+ * and only GEAR_MAX_KICKS boosted kicks happen per shot so a ball can never be pumped up forever.
  */
 function collideGears(w: World) {
-  for (const gr of w.hole.gears) {
+  const gs = w.hole.gears;
+  for (let i = 0; i < gs.length; i++) {
+    const gr = gs[i];
     const om = (Math.PI * 2) / gr.period;
     const dx = w.x - gr.x;
     const dy = w.y - gr.y;
@@ -278,31 +294,30 @@ function collideGears(w: World) {
     const ny = dy / d;
     w.x = gr.x + nx * R;
     w.y = gr.y + ny * R;
-    const qx = gr.x + nx * gr.r;
-    const qy = gr.y + ny * gr.r;
-    const svx = -om * (qy - gr.y);
-    const svy = om * (qx - gr.x);
-    let rvx = w.vx - svx;
-    let rvy = w.vy - svy;
-    const vn = rvx * nx + rvy * ny;
-    if (vn < 0) {
+    const vn = w.vx * nx + w.vy * ny;
+    if (vn >= 0) continue;
+    if (w.gearCool[i] > 0 || w.gearKicks >= GEAR_MAX_KICKS) {
+      // plain bounce
       const e = -vn < 20 ? 0 : GEAR_E;
-      rvx -= (1 + e) * vn * nx;
-      rvy -= (1 + e) * vn * ny;
-      const tn = rvx * nx + rvy * ny;
-      const tx = rvx - tn * nx;
-      const ty = rvy - tn * ny;
-      rvx -= tx * GEAR_GRIP;
-      rvy -= ty * GEAR_GRIP;
-      w.vx = rvx + svx;
-      w.vy = rvy + svy;
-      const sp = Math.hypot(w.vx, w.vy);
-      if (sp > MAX_BALL_SPEED) {
-        w.vx *= MAX_BALL_SPEED / sp;
-        w.vy *= MAX_BALL_SPEED / sp;
-      }
-      if (-vn > 60) w.events.push({ type: 'wall', strength: Math.min(1, -vn / 450) });
+      w.vx -= (1 + e) * vn * nx;
+      w.vy -= (1 + e) * vn * ny;
+      continue;
     }
+    const out = Math.min(MAX_BALL_SPEED, Math.max(-vn * GEAR_KICK, GEAR_MIN_OUT));
+    const tx = w.vx - vn * nx;
+    const ty = w.vy - vn * ny;
+    const svx = -om * (w.y - gr.y) * GEAR_SPIN_ADD;
+    const svy = om * (w.x - gr.x) * GEAR_SPIN_ADD;
+    w.vx = tx + svx + nx * out;
+    w.vy = ty + svy + ny * out;
+    const sp = Math.hypot(w.vx, w.vy);
+    if (sp > MAX_BALL_SPEED) {
+      w.vx *= MAX_BALL_SPEED / sp;
+      w.vy *= MAX_BALL_SPEED / sp;
+    }
+    w.gearCool[i] = GEAR_COOLDOWN;
+    w.gearKicks++;
+    w.events.push({ type: 'gear', index: i, strength: 1 });
   }
 }
 
@@ -347,6 +362,7 @@ function stopBall(w: World) {
 /** Advance the world by exactly one fixed step (DT). */
 export function stepWorld(w: World) {
   w.time += DT;
+  for (let i = 0; i < w.gearCool.length; i++) if (w.gearCool[i] > 0) w.gearCool[i] -= DT;
   updateDyn(w);
   if (w.sunk) return;
 
