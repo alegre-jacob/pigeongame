@@ -1,0 +1,85 @@
+import type { GameMeta } from '../core/types';
+
+const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+
+/**
+ * Every game, ready or not. Only `ready: true` games enter the daily rotation.
+ * To ship a new game: implement src/games/<id>/index.ts (default export GameModule),
+ * then flip `ready` to true.
+ */
+export const GAMES: GameMeta[] = [
+  {
+    id: 'wordhunt',
+    name: 'Word Hunt',
+    category: 'word',
+    ready: true,
+    higherIsBetter: true,
+    emoji: '🔤',
+    howTo: 'Drag across touching letters to spell words. Longer words score way more. 80 seconds.',
+    prior: { mean: 9000, sd: 5000 },
+    formatScore: (n) => fmt(n),
+    load: () => import('./wordhunt').then((m) => m.default),
+  },
+  {
+    id: 'anagrams',
+    name: 'Anagrams',
+    category: 'word',
+    ready: false,
+    higherIsBetter: true,
+    emoji: '🔀',
+    howTo: 'Make as many words as you can from six letters. 60 seconds.',
+    prior: { mean: 4000, sd: 2000 },
+    formatScore: (n) => fmt(n),
+    load: () => import('./anagrams').then((m) => m.default),
+  },
+  {
+    id: 'minigolf',
+    name: 'Mini Golf',
+    category: 'skill',
+    ready: true,
+    higherIsBetter: false,
+    emoji: '⛳',
+    howTo: 'Drag back from the ball to aim and set power, then let go. Fewest strokes over 3 holes wins.',
+    prior: { mean: 9, sd: 2.5 },
+    formatScore: (n) => `${fmt(n)} strokes`,
+    load: () => import('./minigolf').then((m) => m.default),
+  },
+  {
+    id: 'archery',
+    name: 'Archery',
+    category: 'skill',
+    ready: true,
+    higherIsBetter: true,
+    emoji: '🏹',
+    howTo: 'Drag down to draw, slide to aim, release to fire. Watch the wind. 9 arrows.',
+    prior: { mean: 58, sd: 12 },
+    formatScore: (n) => `${fmt(n)} pts`,
+    load: () => import('./archery').then((m) => m.default),
+  },
+  {
+    id: 'basketball',
+    name: 'Basketball',
+    category: 'skill',
+    ready: false,
+    higherIsBetter: true,
+    emoji: '🏀',
+    howTo: 'Flick the ball up into the hoop. Make as many as you can before time runs out.',
+    prior: { mean: 15, sd: 6 },
+    formatScore: (n) => `${fmt(n)} baskets`,
+    load: () => import('./basketball').then((m) => m.default),
+  },
+  {
+    id: 'darts',
+    name: 'Darts',
+    category: 'skill',
+    ready: false,
+    higherIsBetter: true,
+    emoji: '🎯',
+    howTo: 'Flick darts at the board. Highest total from 9 darts wins.',
+    prior: { mean: 220, sd: 80 },
+    formatScore: (n) => `${fmt(n)} pts`,
+    load: () => import('./darts').then((m) => m.default),
+  },
+];
+
+export const gameById = (id: string): GameMeta | undefined => GAMES.find((g) => g.id === id);
