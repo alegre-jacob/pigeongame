@@ -20,6 +20,7 @@ import {
   windOffset,
 } from './sim';
 import type { SpringState, Vec } from './sim';
+import { layout } from './render';
 
 describe('conditions', () => {
   it('same seed gives the same distances, per-arrow winds, sway and start offsets', () => {
@@ -57,13 +58,15 @@ describe('conditions', () => {
     }
     expect(sum3).toBeGreaterThan(sum1 * 1.5);
   });
-  it('start offsets are 0.5-1.2 target radii away', () => {
+  it('start offsets are 0.45-0.85 radii away and never in the top 60-degree wedge', () => {
     for (let s = 1; s <= 50; s++)
       for (const e of genConditions(s))
         for (const sw of e.sway) {
           const r = Math.hypot(sw.start.x, sw.start.y);
           expect(r).toBeGreaterThanOrEqual(START_MIN - 1e-9);
           expect(r).toBeLessThanOrEqual(START_MAX + 1e-9);
+          const deg = (Math.atan2(sw.start.y, sw.start.x) * 180) / Math.PI;
+          expect(deg < 60 - 1e-6 || deg > 120 + 1e-6).toBe(true);
         }
   });
   it('drift is linear in the displayed wind number', () => {
@@ -115,6 +118,17 @@ describe('hold timing', () => {
       expect(flightTime(d)).toBeGreaterThanOrEqual(0.6);
       expect(flightTime(d)).toBeLessThanOrEqual(1.0);
     }
+  });
+});
+
+describe('layout', () => {
+  it('keeps at least 16px between the wind pill (bottom y=46) and the face top, and the timer ring fits', () => {
+    for (const [w, h] of [[360, 640], [390, 700], [1483, 812], [800, 600]])
+      for (const d of [25, 30, 50, 70, 75]) {
+        const L = layout(w, h, d);
+        expect(L.cy - L.R - 46).toBeGreaterThanOrEqual(16);
+        expect(L.cy + L.R).toBeLessThan(h);
+      }
   });
 });
 
@@ -176,7 +190,7 @@ describe('tuning (Monte Carlo incl. start offset, spring lag, sway, per-shot win
       const wind = e.winds[a];
       const sw = e.sway[a];
       const goal: Vec = compensate ? perfectAim(e.distance, wind) : { x: 0, y: 0 };
-      const sd = 0.075 + 0.05 * Math.hypot(sw.start.x, sw.start.y);
+      const sd = 0.095 + 0.05 * Math.hypot(sw.start.x, sw.start.y);
       const target = { x: goal.x + gauss() * sd, y: goal.y + gauss() * sd };
       const settle = 0.6 + rng() * 0.9;
       let s: SpringState = { x: sw.start.x, y: sw.start.y, vx: 0, vy: 0 };

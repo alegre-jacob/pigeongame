@@ -24,8 +24,10 @@ export const AIM_GAIN = 1.0;
 /** Target-units of drift per (wind unit * metre). Displayed wind 4.0 at 70m ~ 0.5 tu (ring 5/6). Linear in the displayed number. */
 export const WIND_K = 0.0018;
 /** Reticle spawns this far from the bullseye (target radii) when full draw is reached. */
-export const START_MIN = 0.5;
-export const START_MAX = 1.2;
+export const START_MIN = 0.45;
+export const START_MAX = 0.85;
+/** Half-width (rad) of the excluded wedge straight up, so the reticle never rests under the wind pill. */
+export const START_UP_EXCLUDE = Math.PI / 6;
 /** Vertical wind component is damped (gusts mostly push sideways). */
 export const WIND_VERT = 0.5;
 
@@ -108,7 +110,8 @@ export function genConditions(seed: number): EndConfig[] {
     for (let a = 0; a < ARROWS_PER_END; a++) {
       winds.push({ speed: Math.round(randRange(rng, windRanges[e][0], windRanges[e][1]) * 10) / 10, angle: randRange(rng, 0, Math.PI * 2) });
       const sr = randRange(rng, START_MIN, START_MAX);
-      const sa = randRange(rng, 0, Math.PI * 2);
+      // any direction except the 60-degree wedge pointing straight up
+      const sa = Math.PI / 2 + START_UP_EXCLUDE + randRange(rng, 0, Math.PI * 2 - 2 * START_UP_EXCLUDE);
       sway.push({
         px: randRange(rng, 0, Math.PI * 2),
         py: randRange(rng, 0, Math.PI * 2),

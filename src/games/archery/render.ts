@@ -473,11 +473,11 @@ function drawBow(g: G, v: View, L: Layout, showArrow: boolean) {
   }
 }
 
-/** Large faint red circle around the reticle with a thick draining arc (clockwise from 12 o'clock). */
+/** Large faint red circle around the target face (1.3x radius, clamped on-screen) with a thick draining arc (clockwise from 12 o'clock). */
 function drawTimer(g: G, v: View, L: Layout) {
-  const x = L.cx + v.aim.x * L.R;
-  const y = L.cy - v.aim.y * L.R;
-  const rr = L.R * 1.45;
+  const x = L.cx;
+  const y = L.cy;
+  const rr = Math.max(10, Math.min(L.R * 1.3, x - 8, v.w - x - 8, y - 8, v.h - y - 8));
   const el = v.aimElapsed;
   const left = (1 - el) * AIM_SECS;
   const pulse = left < 1 ? 0.5 + 0.5 * Math.sin(v.t * 16) : 0;
