@@ -3,7 +3,6 @@ import { createStage, startLoop } from '../../core/canvas';
 import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
 import {
-  AIM_GAIN,
   ARROWS_PER_END,
   ENDS,
   aimElapsed,
@@ -11,9 +10,11 @@ import {
   flightTime,
   genConditions,
   impactPoint,
+  aimTarget,
   holdState,
   springStep,
   releaseOutcome,
+  reticleAlpha,
   scoreShot,
   swayOffset,
   windGlyph,
@@ -51,7 +52,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let wasFull = false;
   let lastP: Vec = { x: 0, y: 0 };
   let anchor: Vec = { x: 0, y: 0 };
-  let targetPx: Vec = { x: 0, y: 0 }; // finger-derived reticle offset (screen px, y down)
   let spring: SpringState = { x: 0, y: 0, vx: 0, vy: 0 }; // lagged reticle, tu, y up
   // wind display state
   let prevWind: Wind = ends[0].winds[0];
@@ -77,7 +77,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   const resetAim = () => {
     held = 0;
     wasFull = false;
-    targetPx = { x: 0, y: 0 };
     const st = ends[endIdx].sway[arrowIdx].start;
     spring = { x: st.x, y: st.y, vx: 0, vy: 0 };
   };
@@ -180,9 +179,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     onMove(p) {
       if (phase !== 'drawing') return;
       lastP = { x: p.x, y: p.y };
-      if (holdState(held) !== 'drawing') {
-        targetPx = { x: (p.x - anchor.x) * AIM_GAIN, y: (p.y - anchor.y) * AIM_GAIN };
-      }
     },
     onUp() {
       if (phase !== 'drawing') return;
@@ -222,15 +218,12 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       const hs = holdState(held);
       if (hs !== 'drawing' && !wasFull) {
         wasFull = true;
-        anchor = lastP; // reticle starts centred and moves relative to where the finger is now
-        targetPx = { x: 0, y: 0 };
         sfx.tick();
         haptic(12);
       }
       const st = e.sway[arrowIdx].start;
-      const tx = clampAim(st.x + targetPx.x / L.R);
-      const ty = clampAim(st.y - targetPx.y / L.R);
-      if (wasFull) spring = springStep(spring, { x: tx, y: ty }, dt);
+      const tgt = aimTarget(st, anchor, lastP, L.R);
+      spring = springStep(spring, { x: clampAim(tgt.x), y: clampAim(tgt.y) }, dt);
       if (hs === 'timeout') fire();
     } else if (phase === 'flying') {
       if (phaseT >= flightDur) land();
@@ -262,7 +255,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       draw: drawFrac(held),
       full: wasFull,
       aimElapsed: aimElapsed(held),
-      aim: phase === 'ready' || phase === 'drawing' ? currentAim() : { x: 0, y: 0 },
+      aim: phase === 'drawing' ? currentAim() : { x: 0, y: 0 },
+      reticleAlpha: reticleAlpha(phase, held),
       stuck,
       flight: phase === 'flying' ? { p: Math.min(1, phaseT / flightDur), impact } : null,
       pop,

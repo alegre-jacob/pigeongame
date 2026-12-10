@@ -2,7 +2,7 @@
 import { roundRect, theme } from '../../core/theme';
 import { mulberry32 } from '../../core/seed';
 import type { EndConfig, Vec, Wind } from './sim';
-import { AIM_SECS, ARROWS_PER_END, ENDS, windGlyph } from './sim';
+import { AIM_SECS, ARROWS_PER_END, ENDS, reticleSpan, windGlyph } from './sim';
 
 const C = theme.color;
 const FONT = theme.font.display;
@@ -69,6 +69,8 @@ export interface View {
   wind: Wind;
   prevWind: Wind;
   windT: number;
+  /** 0 at rest (no reticle before the press), fades in over ~0.15s when drawing starts. */
+  reticleAlpha: number;
   /** Reticle aim point including sway, tu. */
   aim: Vec;
   stuck: StuckArrow[];
@@ -511,9 +513,11 @@ function drawTimer(g: G, v: View, L: Layout) {
 function drawReticle(g: G, v: View, L: Layout) {
   const x = L.cx + v.aim.x * L.R;
   const y = L.cy - v.aim.y * L.R;
-  const inner = Math.max(5, L.R * 0.1);
-  const outer = Math.max(inner + 10, L.R * 0.4);
+  const span = reticleSpan(L.R) * (0.6 + 0.4 * v.reticleAlpha);
+  const outer = span / 2;
+  const inner = Math.max(2.5, span * 0.14);
   g.save();
+  g.globalAlpha = v.reticleAlpha;
   g.lineCap = 'round';
   g.beginPath();
   for (let i = 0; i < 4; i++) {
@@ -522,10 +526,10 @@ function drawReticle(g: G, v: View, L: Layout) {
     g.lineTo(x + Math.cos(a) * outer, y + Math.sin(a) * outer);
   }
   g.strokeStyle = C.ink;
-  g.lineWidth = 7;
+  g.lineWidth = 5;
   g.stroke();
   g.strokeStyle = v.full && v.aimElapsed > 0.7 ? C.danger : C.coral;
-  g.lineWidth = 4;
+  g.lineWidth = 2.5;
   g.stroke();
   g.restore();
 }
@@ -685,7 +689,7 @@ export function render(g: G, v: View) {
   if (v.phase !== 'banner' && v.phase !== 'finished') drawBow(g, v, L, aiming || v.phase === 'ready');
   else if (v.phase === 'finished') drawBow(g, v, L, false);
   if (v.phase === 'flying' && v.flight) drawFlight(g, v, L);
-  if (v.phase === 'ready' || aiming) drawReticle(g, v, L);
+  if (aiming && v.reticleAlpha > 0) drawReticle(g, v, L);
   if (aiming) {
     if (v.full) drawTimer(g, v, L);
     drawMeter(g, v);

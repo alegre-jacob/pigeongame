@@ -57,6 +57,26 @@ export function springStep(s: SpringState, target: Vec, dt: number): SpringState
   return { x, y, vx, vy };
 }
 
+// ---- reticle presentation / input mapping -------------------------------------
+/** Seconds for the reticle to fade/scale in once the press starts. */
+export const RETICLE_FADE = 0.15;
+/** 0 before the press (no reticle at rest); fades in over RETICLE_FADE once drawing starts. */
+export function reticleAlpha(phase: string, held: number): number {
+  if (phase !== 'drawing') return 0;
+  return Math.max(0, Math.min(1, held / RETICLE_FADE));
+}
+/** Total on-screen span (px) of the small crosshair: ~0.19 of the face radius, 14..28px. */
+export function reticleSpan(R: number): number {
+  return Math.max(14, Math.min(28, R * 0.19));
+}
+/**
+ * Where the reticle spring is aiming (tu, y up): the seeded start offset plus the
+ * finger/mouse movement since the press point. Tracked from the moment of press.
+ */
+export function aimTarget(start: Vec, press: Vec, p: Vec, R: number, gain = AIM_GAIN): Vec {
+  return { x: start.x + ((p.x - press.x) * gain) / R, y: start.y - ((p.y - press.y) * gain) / R };
+}
+
 // ---- sway -------------------------------------------------------------------
 export const SWAY_BASE = 0.015;
 export const SWAY_MAX = 0.17;

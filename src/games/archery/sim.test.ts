@@ -7,6 +7,10 @@ import {
   START_MAX,
   START_MIN,
   aimElapsed,
+  aimTarget,
+  reticleAlpha,
+  reticleSpan,
+  RETICLE_FADE,
   drawFrac,
   flightTime,
   genConditions,
@@ -132,6 +136,38 @@ describe('layout', () => {
   });
 });
 
+describe('reticle presentation and input', () => {
+  const sw = genConditions(5)[0].sway[0];
+  it('no reticle before the press; it appears (fades in) once drawing starts', () => {
+    expect(reticleAlpha('ready', 0)).toBe(0);
+    expect(reticleAlpha('banner', 0)).toBe(0);
+    expect(reticleAlpha('flying', 0.5)).toBe(0);
+    expect(reticleAlpha('drawing', 0)).toBe(0);
+    expect(reticleAlpha('drawing', RETICLE_FADE / 2)).toBeCloseTo(0.5, 6);
+    expect(reticleAlpha('drawing', RETICLE_FADE)).toBe(1);
+    expect(reticleAlpha('drawing', 3)).toBe(1);
+  });
+  it('on press the aim target is exactly the seeded per-arrow start offset', () => {
+    const press = { x: 200, y: 300 };
+    expect(aimTarget(sw.start, press, press, 100)).toEqual(sw.start);
+  });
+  it('aim input is accepted during the draw (before full draw) relative to the press point', () => {
+    const press = { x: 200, y: 300 };
+    expect(holdState(0.4)).toBe('drawing');
+    const t = aimTarget(sw.start, press, { x: 250, y: 280 }, 100);
+    expect(t.x).toBeCloseTo(sw.start.x + 0.5, 10);
+    expect(t.y).toBeCloseTo(sw.start.y + 0.2, 10);
+  });
+  it('crosshair is small: 14..28px total span', () => {
+    expect(reticleSpan(115)).toBeCloseTo(21.85, 2);
+    expect(reticleSpan(20)).toBe(14);
+    expect(reticleSpan(400)).toBe(28);
+  });
+  it('early release (during the draw, even after aiming) still cancels', () => {
+    expect(releaseOutcome(DRAW_SECS * 0.9)).toBe('cancel');
+  });
+});
+
 describe('spring reticle', () => {
   it('lags, overshoots slightly and settles on the target', () => {
     let s: SpringState = { x: 0, y: 0, vx: 0, vy: 0 };
@@ -194,7 +230,7 @@ describe('tuning (Monte Carlo incl. start offset, spring lag, sway, per-shot win
       const target = { x: goal.x + gauss() * sd, y: goal.y + gauss() * sd };
       const settle = 0.6 + rng() * 0.9;
       let s: SpringState = { x: sw.start.x, y: sw.start.y, vx: 0, vy: 0 };
-      const steps = Math.round(settle * 60);
+      const steps = Math.round((DRAW_SECS + settle) * 60); // spring tracks from the moment of press
       for (let k = 0; k < steps; k++) s = springStep(s, target, 1 / 60);
       const held = DRAW_SECS + settle;
       const sway = swayOffset(sw, held, aimElapsed(held));
