@@ -52,7 +52,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
 
   const throwDart = (v: Vec) => {
     const L = layout(stage.width, stage.height);
-    impact = resolveThrow(finger, v, { cx: L.cx, cy: L.cy, s: L.s, H: stage.height }, setup.drift[round()]);
+    impact = resolveThrow(finger, v, { cx: L.cx, cy: L.cy, s: L.s, H: stage.height });
     from = handTip(L, finger);
     to = toScreen(L, impact);
     hint = false;
@@ -211,7 +211,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       handColor: DART_COLORS[inRound()],
       flying: phase === 'flying' ? { p: phaseT / THROW_SECS, from, to, color: DART_COLORS[inRound()] } : null,
       pops,
-      drift: setup.drift[round()],
       end: phase === 'end' ? { total, best: bestCode, trebles } : null,
       hint,
     };

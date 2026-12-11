@@ -9,7 +9,7 @@ const TAU = Math.PI * 2;
 
 export type Phase = 'banner' | 'ready' | 'aiming' | 'flying' | 'landed' | 'clearing' | 'end';
 export const BANNER_SECS = 1.25;
-export const THROW_SECS = 0.4;
+export const THROW_SECS = 0.52;
 export const LANDED_SECS = 0.55;
 export const CLEAR_SECS = 0.45;
 export const END_SECS = 2.6;
@@ -91,7 +91,6 @@ export interface View {
   handColor: string;
   flying: { p: number; from: Vec; to: Vec; color: string } | null;
   pops: Pop[];
-  drift: Vec;
   end: EndInfo | null;
   hint: boolean;
 }
@@ -257,42 +256,6 @@ function drawDart(ctx: CanvasRenderingContext2D, x: number, y: number, len: numb
   ctx.restore();
 }
 
-function drawDraft(ctx: CanvasRenderingContext2D, L: Layout, d: Vec) {
-  const mag = Math.hypot(d.x, d.y);
-  const x = L.x0 + 16;
-  const y = 22;
-  const bw = 86;
-  ctx.save();
-  ctx.fillStyle = C.surface;
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 2.5;
-  roundRect(ctx, x, y - 15, bw, 30, 15);
-  ctx.fill();
-  ctx.stroke();
-  // arrow pointing where the draft pushes the dart
-  const ang = Math.atan2(-d.y, d.x);
-  const ax = x + 17;
-  ctx.translate(ax, y);
-  ctx.rotate(ang);
-  const len = 6 + Math.min(1, mag / 7) * 5;
-  ctx.strokeStyle = C.ink;
-  ctx.fillStyle = mag > 5 ? C.coral : C.sky;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-len, -3);
-  ctx.lineTo(len - 5, -3);
-  ctx.lineTo(len - 5, -7);
-  ctx.lineTo(len + 3, 0);
-  ctx.lineTo(len - 5, 7);
-  ctx.lineTo(len - 5, 3);
-  ctx.lineTo(-len, 3);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-  text(ctx, 'Draft', x + 55, y + 1, 14, C.ink);
-}
-
 const easeOut = (p: number) => 1 - Math.pow(1 - p, 3);
 
 export function render(ctx: CanvasRenderingContext2D, v: View) {
@@ -334,8 +297,6 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
   }
   ctx.restore();
 
-  drawDraft(ctx, L, v.drift);
-
   // darts remaining pips
   const pipY = L.h - 26;
   for (let i = 0; i < 3; i++) {
@@ -353,19 +314,30 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
   if (v.flying) {
     const f = v.flying;
     const p = Math.min(1, f.p);
-    const e = easeOut(p) * 0.65 + p * 0.35;
-    const x = f.from.x + (f.to.x - f.from.x) * e;
-    const y = f.from.y + (f.to.y - f.from.y) * e;
+    const dist = Math.hypot(f.to.x - f.from.x, f.to.y - f.from.y);
+    const bulge = Math.max(60, dist * 0.4);
+    // lob seen from behind: straight-line travel plus an upward bulge, fast at release and
+    // impact, slow at the apex
+    const at = (q: number) => {
+      const s = q + (0.5 * Math.sin(TAU * q)) / TAU;
+      return { s, x: f.from.x + (f.to.x - f.from.x) * s, y: f.from.y + (f.to.y - f.from.y) * s - bulge * 4 * s * (1 - s) };
+    };
+    const cur = at(p);
+    const x = cur.x;
+    const y = cur.y;
     const len = L.dl + (sl - L.dl) * easeOut(p);
-    const dx = f.to.x - f.from.x;
-    const dy = f.to.y - f.from.y;
-    const tail = Math.atan2(dx, Math.max(40, -dy));
-    // soft shadow smear
+    const a0 = at(Math.max(0, p - 0.03));
+    const a1 = at(Math.min(1, p + 0.03));
+    // pitch of the velocity above horizontal; nose may tip at most ~20 degrees below it
+    const hx = a1.x - a0.x;
+    const phi = Math.max(-0.35, Math.atan2(-(a1.y - a0.y), Math.max(Math.abs(hx), 1e-3)));
+    const tail = (hx < 0 ? -1 : 1) * (Math.PI / 2 - phi);
+    // soft ground-shadow smear along the straight line
     ctx.save();
     ctx.globalAlpha = 0.18;
     ctx.fillStyle = C.ink;
     ctx.beginPath();
-    ctx.ellipse(x, y + len * 0.9, len * 0.16, len * 0.05, 0, 0, TAU);
+    ctx.ellipse(f.from.x + (f.to.x - f.from.x) * cur.s, f.from.y + (f.to.y - f.from.y) * cur.s + len * 0.9, len * 0.16, len * 0.05, 0, 0, TAU);
     ctx.fill();
     ctx.restore();
     drawDart(ctx, x, y, len, tail, f.color);

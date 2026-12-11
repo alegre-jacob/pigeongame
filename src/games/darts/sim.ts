@@ -64,27 +64,16 @@ export function scorePoint(p: Vec): DartScore {
 
 // ---- daily setup ---------------------------------------------------------------
 export interface Setup {
-  /** Constant lateral drift (mm) applied to every dart of a round. */
-  drift: Vec[];
   /** Cosmetic tilt (rad) of each stuck dart. */
   tilt: number[];
 }
 
-export const DRIFT_MIN = 2;
-export const DRIFT_MAX = 7;
-
-/** Whole daily setup: identical for every player with the same seed. */
+/** Whole daily setup (cosmetic only: the throw itself is a pure function of the swipe): identical for every player with the same seed. */
 export function genSetup(seed: number): Setup {
   const rng = mulberry32((seed ^ 0xda7a5) >>> 0);
-  const drift: Vec[] = [];
-  for (let r = 0; r < ROUNDS; r++) {
-    const mag = randRange(rng, DRIFT_MIN, DRIFT_MAX);
-    const ang = randRange(rng, 0, Math.PI * 2);
-    drift.push({ x: Math.round(mag * Math.cos(ang) * 10) / 10, y: Math.round(mag * Math.sin(ang) * 10) / 10 });
-  }
   const tilt: number[] = [];
   for (let d = 0; d < TOTAL_DARTS; d++) tilt.push(randRange(rng, -0.4, 0.4));
-  return { drift, tilt };
+  return { tilt };
 }
 
 // ---- swipe -> landing ------------------------------------------------------------
@@ -173,11 +162,6 @@ export function landing(release: Vec, v: Vec, g: Geom): Vec {
   return { x: xmm * k, y: ymm * k };
 }
 
-export function resolveThrow(release: Vec, v: Vec, g: Geom, drift: Vec): Vec {
-  const p = landing(release, v, g);
-  return { x: p.x + drift.x, y: p.y + drift.y };
-}
-
-export function driftStrength(d: Vec): number {
-  return Math.hypot(d.x, d.y);
+export function resolveThrow(release: Vec, v: Vec, g: Geom): Vec {
+  return landing(release, v, g);
 }

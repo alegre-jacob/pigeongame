@@ -70,15 +70,6 @@ describe('seeded setup', () => {
     expect(genSetup(123)).not.toEqual(genSetup(124));
     const s = genSetup(123);
     expect(s.tilt).toHaveLength(TOTAL_DARTS);
-    expect(s.drift).toHaveLength(3);
-  });
-  it('drift is small but non-trivial', () => {
-    for (let seed = 1; seed < 50; seed++)
-      for (const d of genSetup(seed * 77).drift) {
-        const m = Math.hypot(d.x, d.y);
-        expect(m).toBeGreaterThan(1.9);
-        expect(m).toBeLessThan(7.2);
-      }
   });
 });
 
@@ -87,12 +78,11 @@ describe('swipe throw', () => {
     const p = landing(REL, swipe(IDEAL_SPEED), G);
     expect(p.x).toBeCloseTo(0, 6);
     expect(p.y).toBeCloseTo(0, 6);
-    expect(scorePoint(resolveThrow(REL, swipe(IDEAL_SPEED), G, { x: 0, y: 0 })).pop).toBe('BULL 50');
+    expect(scorePoint(resolveThrow(REL, swipe(IDEAL_SPEED), G)).pop).toBe('BULL 50');
   });
   it('is deterministic', () => {
-    const d = genSetup(5).drift[1];
-    const v = swipe(3.1, 0.07);
-    expect(resolveThrow({ x: 150, y: 640 }, v, G, d)).toEqual(resolveThrow({ x: 150, y: 640 }, v, G, d));
+        const v = swipe(3.1, 0.07);
+    expect(resolveThrow({ x: 150, y: 640 }, v, G)).toEqual(resolveThrow({ x: 150, y: 640 }, v, G));
   });
   it('faster lands higher, slower lower, monotonically', () => {
     const ys = [1, 1.8, 2.5, 3.2, 4].map((u) => landing(REL, swipe(u), G).y);
