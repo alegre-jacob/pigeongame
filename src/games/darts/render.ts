@@ -47,9 +47,13 @@ export function layout(w: number, h: number): Layout {
 export function toScreen(L: Layout, p: Vec): Vec {
   return { x: L.cx + p.x * L.s, y: L.cy - p.y * L.s };
 }
-/** Hand dart tip for a finger position: held above the finger so the thumb never hides it. */
-export function handTip(L: Layout, finger: Vec): Vec {
-  return { x: finger.x, y: finger.y - L.dl * 1.12 - 8 };
+/** Dart in hand is drawn centred on the pointer; returns its tip. */
+export function handTip(L: Layout, p: Vec): Vec {
+  return { x: p.x, y: p.y - L.dl / 2 };
+}
+/** Centre of the resting dart (pickup target). */
+export function restCenter(L: Layout): Vec {
+  return { x: L.rest.x, y: L.rest.y + L.dl / 2 };
 }
 
 export interface StuckDart {
@@ -85,9 +89,6 @@ export interface View {
   /** In-hand dart tip (screen) when aiming/ready; null while flying. */
   hand: Vec | null;
   handColor: string;
-  /** Reticle on the board (mm), when aiming. */
-  reticle: Vec | null;
-  held: number;
   flying: { p: number; from: Vec; to: Vec; color: string } | null;
   pops: Pop[];
   drift: Vec;
@@ -256,35 +257,6 @@ function drawDart(ctx: CanvasRenderingContext2D, x: number, y: number, len: numb
   ctx.restore();
 }
 
-function drawReticle(ctx: CanvasRenderingContext2D, L: Layout, p: Vec, held: number, t: number) {
-  const q = toScreen(L, p);
-  const r = L.Rb * 0.075;
-  const tired = held > 6;
-  const col = tired ? C.danger : C.sun;
-  const pulse = tired ? 0.65 + 0.35 * Math.sin(t * 14) : 1;
-  ctx.save();
-  ctx.globalAlpha = 0.8 * pulse;
-  ctx.lineCap = 'round';
-  for (const [w, c] of [[4, C.ink], [2, col]] as const) {
-    ctx.strokeStyle = c;
-    ctx.lineWidth = w;
-    ctx.beginPath();
-    ctx.arc(q.x, q.y, r, 0, TAU);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(q.x - r * 1.5, q.y);
-    ctx.lineTo(q.x - r * 0.45, q.y);
-    ctx.moveTo(q.x + r * 0.45, q.y);
-    ctx.lineTo(q.x + r * 1.5, q.y);
-    ctx.moveTo(q.x, q.y - r * 1.5);
-    ctx.lineTo(q.x, q.y - r * 0.45);
-    ctx.moveTo(q.x, q.y + r * 0.45);
-    ctx.lineTo(q.x, q.y + r * 1.5);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 function drawDraft(ctx: CanvasRenderingContext2D, L: Layout, d: Vec) {
   const mag = Math.hypot(d.x, d.y);
   const x = L.x0 + 16;
@@ -364,22 +336,6 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
 
   drawDraft(ctx, L, v.drift);
 
-  // aiming helpers
-  if (v.phase === 'aiming' && v.reticle && v.hand) {
-    const q = toScreen(L, v.reticle);
-    ctx.save();
-    ctx.strokeStyle = 'rgba(31,37,68,0.22)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([2, 7]);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(v.hand.x, v.hand.y);
-    ctx.lineTo(q.x, q.y);
-    ctx.stroke();
-    ctx.restore();
-    drawReticle(ctx, L, v.reticle, v.held, v.t);
-  }
-
   // darts remaining pips
   const pipY = L.h - 26;
   for (let i = 0; i < 3; i++) {
@@ -391,7 +347,7 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
   // dart in hand / resting
   if (v.hand && v.phase !== 'end') {
     const bob = v.phase === 'ready' ? Math.sin(v.t * 3) * 3 : 0;
-    const jig = v.phase === 'aiming' ? Math.min(1, v.held / 4) * Math.sin(v.t * 21) * 0.03 : 0;
+    const jig = 0;
     drawDart(ctx, v.hand.x, v.hand.y + bob, L.dl, jig, v.handColor);
   }
   if (v.flying) {
@@ -434,7 +390,7 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
     const a = 0.65 + 0.35 * Math.sin(v.t * 3);
     ctx.save();
     ctx.globalAlpha = a;
-    text(ctx, 'Press low, aim, flick up!', L.cx, L.cy + L.Rb + 28, 17, C.ink);
+    text(ctx, 'Swipe the dart up at the board', L.cx, L.cy + L.Rb + 28, 17, C.ink);
     const yy = L.rest.y + L.dl * 0.5 - ((v.t * 60) % 40);
     ctx.strokeStyle = C.inkSoft;
     ctx.lineWidth = 4;

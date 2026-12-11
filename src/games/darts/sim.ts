@@ -63,22 +63,11 @@ export function scorePoint(p: Vec): DartScore {
 }
 
 // ---- daily setup ---------------------------------------------------------------
-export interface SwaySeed {
-  f1: number;
-  f2: number;
-  g1: number;
-  g2: number;
-  p1: number;
-  p2: number;
-  q1: number;
-  q2: number;
-  /** Tilt (rad) of the stuck dart's body, purely cosmetic. */
-  tilt: number;
-}
 export interface Setup {
   /** Constant lateral drift (mm) applied to every dart of a round. */
   drift: Vec[];
-  sway: SwaySeed[];
+  /** Cosmetic tilt (rad) of each stuck dart. */
+  tilt: number[];
 }
 
 export const DRIFT_MIN = 2;
@@ -93,109 +82,102 @@ export function genSetup(seed: number): Setup {
     const ang = randRange(rng, 0, Math.PI * 2);
     drift.push({ x: Math.round(mag * Math.cos(ang) * 10) / 10, y: Math.round(mag * Math.sin(ang) * 10) / 10 });
   }
-  const sway: SwaySeed[] = [];
-  for (let d = 0; d < TOTAL_DARTS; d++) {
-    sway.push({
-      f1: randRange(rng, 1.3, 2.1),
-      f2: randRange(rng, 2.6, 3.9),
-      g1: randRange(rng, 1.1, 1.9),
-      g2: randRange(rng, 2.4, 3.6),
-      p1: randRange(rng, 0, Math.PI * 2),
-      p2: randRange(rng, 0, Math.PI * 2),
-      q1: randRange(rng, 0, Math.PI * 2),
-      q2: randRange(rng, 0, Math.PI * 2),
-      tilt: randRange(rng, -0.4, 0.4),
-    });
-  }
-  return { drift, sway };
+  const tilt: number[] = [];
+  for (let d = 0; d < TOTAL_DARTS; d++) tilt.push(randRange(rng, -0.4, 0.4));
+  return { drift, tilt };
 }
 
-// ---- sway --------------------------------------------------------------------
-export const SWAY_BASE = 3.5;
-export const SWAY_GROW = 7.5;
-export const SWAY_GROW_SECS = 4;
-/** After this long the arm tires and sway grows noticeably. */
-export const TIRED_AT = 6;
-export const TIRED_EXTRA = 22;
-export const TIRED_SECS = 4;
-
-const sstep = (x: number) => {
-  const c = Math.max(0, Math.min(1, x));
-  return c * c * (3 - 2 * c);
-};
-/** Sway amplitude (mm) after holding for `t` seconds. */
-export function swayAmp(t: number): number {
-  return SWAY_BASE + SWAY_GROW * sstep(t / SWAY_GROW_SECS) + TIRED_EXTRA * sstep((t - TIRED_AT) / TIRED_SECS);
-}
-/** Deterministic smooth sway (mm) after holding `t` seconds. */
-export function swayOffset(s: SwaySeed, t: number): Vec {
-  const a = swayAmp(t);
-  return {
-    x: a * (0.65 * Math.sin(s.f1 * t + s.p1) + 0.35 * Math.sin(s.f2 * t + s.p2)),
-    y: a * (0.65 * Math.sin(s.g1 * t + s.q1) + 0.35 * Math.sin(s.g2 * t + s.q2)),
-  };
-}
-
-// ---- input mapping ---------------------------------------------------------------
-/** Reticle starts here (mm) each dart; the player moves it up onto the target. */
-export const AIM_START: Vec = { x: 0, y: -40 };
-/** Board mm moved per finger mm-equivalent (px / pxPerMm) . */
-export const AIM_GAIN = 0.85;
-export const AIM_LIMIT = 240;
-
+// ---- swipe -> landing ------------------------------------------------------------
 export interface Sample {
   x: number;
   y: number;
   t: number;
 }
-/** Velocity (px/s, screen coords: +y down) over the last `windowMs` of samples. */
-export function flickVelocity(samples: Sample[], windowMs = 100): Vec {
-  if (samples.length < 2) return { x: 0, y: 0 };
-  const last = samples[samples.length - 1];
-  let first = last;
-  for (let i = samples.length - 2; i >= 0; i--) {
-    if (last.t - samples[i].t > windowMs) break;
-    first = samples[i];
+/** Window over which swipe velocity is measured (ms). */
+export const VEL_WINDOW = 80;
+/** If the last move is older than this before release, the release counts as slow. */
+export const STALE_MS = 60;
+
+/**
+ * Swipe velocity (px/s, screen coords, +y down) over the last `windowMs` ending at the final
+ * sample (the release). Positions are interpolated at the window start, so sparse mouse
+ * events give the same answer as dense touch events of the same motion.
+ */
+export function swipeVelocity(samples: Sample[], windowMs = VEL_WINDOW, staleMs = STALE_MS): Vec {
+  const n = samples.length;
+  if (n < 2) return { x: 0, y: 0 };
+  const last = samples[n - 1];
+  if (last.t - samples[n - 2].t > staleMs) return { x: 0, y: 0 };
+  const cut = last.t - windowMs;
+  let sx = samples[0].x;
+  let sy = samples[0].y;
+  let st = samples[0].t;
+  for (let i = n - 2; i >= 0; i--) {
+    const a = samples[i];
+    if (a.t <= cut) {
+      const b = samples[i + 1];
+      const f = b.t === a.t ? 0 : (cut - a.t) / (b.t - a.t);
+      sx = a.x + (b.x - a.x) * f;
+      sy = a.y + (b.y - a.y) * f;
+      st = cut;
+      break;
+    }
   }
-  const dt = (last.t - first.t) / 1000;
-  if (dt < 0.012) return { x: 0, y: 0 };
-  return { x: (last.x - first.x) / dt, y: (last.y - first.y) / dt };
+  const dt = (last.t - st) / 1000;
+  if (dt < 0.01) return { x: 0, y: 0 };
+  return { x: (last.x - sx) / dt, y: (last.y - sy) / dt };
 }
 
-/** Ideal upward flick speed band, in play-area widths per second. */
-export const BAND_LO = 2.2;
-export const BAND_HI = 5.0;
-/** mm of vertical error per (width/s) outside the band. */
-export const BAND_K = 30;
-export const BAND_MAX_ERR = 90;
-/** Sideways flick skew (mm per width/s), clamped. */
-export const SIDE_K = 4;
-export const SIDE_MAX = 15;
-/** Moderate flick used in tests/hints. */
-export const IDEAL_SPEED = (BAND_LO + BAND_HI) / 2;
+/** Ideal upward swipe speed, in play-area heights per second (mouse flick ~1.5-3, thumb ~2-4). */
+export const IDEAL_SPEED = 2.5;
+/** Fractional speed change that moves the landing by one board radius (170 mm). */
+export const SPEED_PER_R = 1.2;
+/** Upward speeds below this (heights/s) are not a throw. */
+export const MIN_UP = 0.35;
+/** Max |tan(angle)| honoured. */
+export const MAX_TAN = 2;
+/** Landing is clamped to this radius (mm) so wild throws still stick somewhere on screen. */
+export const LAND_LIMIT = 235;
 
-/** Flick speed (play widths/s, up positive) -> vertical error mm (negative = drops low). */
-export function flickError(up: number, side = 0): Vec {
-  let y = 0;
-  if (up < BAND_LO) y = (up - BAND_LO) * BAND_K;
-  else if (up > BAND_HI) y = (up - BAND_HI) * BAND_K;
-  y = Math.max(-BAND_MAX_ERR, Math.min(BAND_MAX_ERR, y));
-  const x = Math.max(-SIDE_MAX, Math.min(SIDE_MAX, side * SIDE_K));
-  return { x, y };
+export interface Geom {
+  /** Board centre on screen (px). */
+  cx: number;
+  cy: number;
+  /** px per board mm. */
+  s: number;
+  /** Play-area height (px), used to normalise speed. */
+  H: number;
 }
 
-/** Final landing point: aim (with sway already added) + flick error + round draft. */
-export function resolveThrow(aim: Vec, up: number, side: number, drift: Vec): Vec {
-  const e = flickError(up, side);
-  return { x: aim.x + e.x + drift.x, y: aim.y + e.y + drift.y };
+/** Upward speed in play heights per second. */
+export function upSpeed(v: Vec, H: number): number {
+  return -v.y / H;
+}
+export function isThrow(v: Vec, H: number): boolean {
+  return upSpeed(v, H) >= MIN_UP;
 }
 
-/** Releasing this early with almost no flick is treated as an accidental tap. */
-export function isTap(held: number, up: number): boolean {
-  return held < 0.15 && up < 0.3;
+/**
+ * Pure landing function of the release point and swipe velocity. No randomness, no preview.
+ * x: release x plus the swipe direction projected up to the board's centre line.
+ * y: swipe speed maps linearly; IDEAL_SPEED lands at bull height.
+ */
+export function landing(release: Vec, v: Vec, g: Geom): Vec {
+  const up = Math.max(1e-6, upSpeed(v, g.H));
+  const tan = Math.max(-MAX_TAN, Math.min(MAX_TAN, (v.x / g.H) / up));
+  const dist = Math.max(40, release.y - g.cy);
+  const xmm = (release.x + tan * dist - g.cx) / g.s;
+  const ymm = ((up / IDEAL_SPEED - 1) / SPEED_PER_R) * DOUBLE_OUT;
+  const r = Math.hypot(xmm, ymm);
+  const k = r > LAND_LIMIT ? LAND_LIMIT / r : 1;
+  return { x: xmm * k, y: ymm * k };
 }
 
-/** Compass-ish glyph for draft direction (blowing toward). */
+export function resolveThrow(release: Vec, v: Vec, g: Geom, drift: Vec): Vec {
+  const p = landing(release, v, g);
+  return { x: p.x + drift.x, y: p.y + drift.y };
+}
+
 export function driftStrength(d: Vec): number {
   return Math.hypot(d.x, d.y);
 }

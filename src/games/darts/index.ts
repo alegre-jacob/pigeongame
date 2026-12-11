@@ -3,29 +3,11 @@ import { createStage, startLoop } from '../../core/canvas';
 import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
 import { theme } from '../../core/theme';
-import {
-  AIM_GAIN,
-  AIM_LIMIT,
-  AIM_START,
-  DARTS_PER_ROUND,
-  ROUNDS,
-  TOTAL_DARTS,
-  flickVelocity,
-  genSetup,
-  isTap,
-  resolveThrow,
-  scorePoint,
-  swayOffset,
-} from './sim';
+import { DARTS_PER_ROUND, ROUNDS, TOTAL_DARTS, genSetup, isThrow, resolveThrow, scorePoint, swipeVelocity } from './sim';
 import type { DartScore, Sample, Vec } from './sim';
-import { BANNER_SECS, CLEAR_SECS, DART_COLORS, END_SECS, LANDED_SECS, THROW_SECS, handTip, layout, render, toScreen } from './render';
+import { BANNER_SECS, CLEAR_SECS, DART_COLORS, END_SECS, LANDED_SECS, THROW_SECS, handTip, layout, render, restCenter, toScreen } from './render';
 import type { Phase, Pop, StuckDart, View } from './render';
 
-/** Upward flick speed (play widths/s) that starts locking the aim. */
-const LOCK_SPEED = 1.1;
-/** Aim is restored from this far back when a flick is detected (ms). */
-const LOCK_LAG = 110;
-const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 function mount(el: HTMLElement, ctx: GameContext): () => void {
   const stage = createStage(el);
@@ -49,14 +31,9 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let shakeAmp = 0;
   let shakeT = 99;
 
-  // aiming state
-  let press: Vec = { x: 0, y: 0 };
+  // pointer state
   let finger: Vec = { x: 0, y: 0 };
-  let base: Vec = { ...AIM_START }; // reticle before sway (mm)
-  let held = 0;
-  let flicking = false;
   let samples: Sample[] = [];
-  let aimHist: { t: number; a: Vec }[] = [];
   // flight state
   let from: Vec = { x: 0, y: 0 };
   let to: Vec = { x: 0, y: 0 };
@@ -73,22 +50,9 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     ctx.onHud({ score: String(total), status: `Round ${round() + 1} · Dart ${inRound() + 1}/${DARTS_PER_ROUND}` });
   };
 
-  const curAim = (): Vec => {
-    const s = swayOffset(setup.sway[dartIdx], held);
-    return { x: base.x + s.x, y: base.y + s.y };
-  };
-
-  const resetAim = () => {
-    base = { ...AIM_START };
-    held = 0;
-    flicking = false;
-    samples = [];
-    aimHist = [];
-  };
-
-  const throwDart = (up: number, side: number) => {
+  const throwDart = (v: Vec) => {
     const L = layout(stage.width, stage.height);
-    impact = resolveThrow(curAim(), up, side, setup.drift[round()]);
+    impact = resolveThrow(finger, v, { cx: L.cx, cy: L.cy, s: L.s, H: stage.height }, setup.drift[round()]);
     from = handTip(L, finger);
     to = toScreen(L, impact);
     hint = false;
@@ -104,7 +68,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     if (sc.ring === 'treble') trebles++;
     if (!best || sc.points > best.points) best = sc;
     const L = layout(stage.width, stage.height);
-    stuck.push({ p: impact, tilt: setup.sway[dartIdx].tilt, color: DART_COLORS[inRound()], age: 0 });
+    stuck.push({ p: impact, tilt: setup.tilt[dartIdx], color: DART_COLORS[inRound()], age: 0 });
     const big = sc.ring === 'treble' || sc.ring === 'bull' || sc.ring === 'double';
     const col = sc.ring === 'bull' ? theme.color.sun : sc.ring === 'treble' ? theme.color.coral : sc.ring === 'double' ? theme.color.teal : sc.ring === 'miss' ? theme.color.sky : theme.color.surface;
     pops.push({ text: sc.pop, color: col, p: toScreen(L, impact), age: 0, big });
@@ -143,7 +107,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       if (b && b.points >= 40) sfx.great();
       return;
     }
-    resetAim();
     if (dartIdx % DARTS_PER_ROUND === 0) {
       setPhase('clearing');
       return;
@@ -155,59 +118,36 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   // ---- input ----
   const detach = attachDrag(stage.canvas, {
     onDown(p) {
-      if (phase !== 'ready') return;
+      // the dart is visible (and grabbable) under the round banner too
+      if (phase !== 'ready' && phase !== 'banner') return;
       const L = layout(stage.width, stage.height);
-      if (p.y < L.pressMinY) return;
-      press = { x: p.x, y: p.y };
+      const c = restCenter(L);
+      if (Math.hypot(p.x - c.x, p.y - c.y) > Math.max(90, L.dl * 0.8)) return;
       finger = { x: p.x, y: p.y };
-      resetAim();
       samples = [{ x: p.x, y: p.y, t: p.t }];
-      aimHist = [{ t: p.t, a: { ...base } }];
       setPhase('aiming');
+      pushHud();
       haptic(6);
     },
     onMove(p) {
       if (phase !== 'aiming') return;
-      const L = layout(stage.width, stage.height);
       finger = { x: p.x, y: p.y };
       samples.push({ x: p.x, y: p.y, t: p.t });
-      while (samples.length > 2 && p.t - samples[0].t > 300) samples.shift();
-      if (flicking) return;
-      const v = flickVelocity(samples, 70);
-      const up = -v.y / L.pw;
-      if (up > LOCK_SPEED && up > Math.abs(v.x / L.pw) * 1.2) {
-        // a flick began: freeze the reticle where it was just before the finger took off
-        flicking = true;
-        let a = aimHist[0].a;
-        for (const h of aimHist) if (p.t - h.t >= LOCK_LAG) a = h.a;
-        base = { ...a };
-        return;
-      }
-      base = {
-        x: clamp(AIM_START.x + ((p.x - press.x) / L.s) * AIM_GAIN, -AIM_LIMIT, AIM_LIMIT),
-        y: clamp(AIM_START.y - ((p.y - press.y) / L.s) * AIM_GAIN, -AIM_LIMIT, AIM_LIMIT),
-      };
-      aimHist.push({ t: p.t, a: { ...base } });
-      while (aimHist.length > 2 && p.t - aimHist[0].t > 400) aimHist.shift();
+      while (samples.length > 2 && p.t - samples[0].t > 400) samples.shift();
     },
     onUp(p) {
       if (phase !== 'aiming') return;
-      const L = layout(stage.width, stage.height);
-      finger = { x: p.x, y: p.y };
+      // the dart is thrown from where it was last seen following the pointer
       samples.push({ x: p.x, y: p.y, t: p.t });
-      const v = flickVelocity(samples, 100);
-      const up = Math.max(0, -v.y / L.pw);
-      const side = v.x / L.pw;
-      if (isTap(held, up)) {
-        resetAim();
+      const v = swipeVelocity(samples);
+      if (!isThrow(v, stage.height)) {
         setPhase('ready');
         return;
       }
-      throwDart(up, side);
+      throwDart(v);
     },
     onCancel() {
       if (phase !== 'aiming') return;
-      resetAim();
       setPhase('ready');
     },
   });
@@ -228,8 +168,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         setPhase('ready');
         pushHud();
       }
-    } else if (phase === 'aiming') {
-      held += dt;
     } else if (phase === 'flying') {
       if (phaseT >= THROW_SECS) land();
     } else if (phase === 'landed') {
@@ -271,8 +209,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       shake,
       hand,
       handColor: DART_COLORS[inRound()],
-      reticle: phase === 'aiming' ? curAim() : null,
-      held,
       flying: phase === 'flying' ? { p: phaseT / THROW_SECS, from, to, color: DART_COLORS[inRound()] } : null,
       pops,
       drift: setup.drift[round()],

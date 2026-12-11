@@ -1,20 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BAND_HI,
-  BAND_LO,
   BOARD_R,
   IDEAL_SPEED,
   SEGMENTS,
   TOTAL_DARTS,
-  flickError,
-  flickVelocity,
   genSetup,
-  isTap,
+  isThrow,
+  landing,
   resolveThrow,
   scorePoint,
   segmentIndex,
-  swayAmp,
-  swayOffset,
+  swipeVelocity,
 } from './sim';
 import type { Vec } from './sim';
 
@@ -64,12 +60,16 @@ describe('scoring', () => {
   });
 });
 
+const G = { cx: 195, cy: 229, s: 0.915, H: 844 };
+const REL = { x: 195, y: 700 };
+const swipe = (up: number, tan = 0) => ({ x: tan * up * G.H, y: -up * G.H });
+
 describe('seeded setup', () => {
   it('is deterministic per seed and varies between seeds', () => {
     expect(genSetup(123)).toEqual(genSetup(123));
     expect(genSetup(123)).not.toEqual(genSetup(124));
     const s = genSetup(123);
-    expect(s.sway).toHaveLength(TOTAL_DARTS);
+    expect(s.tilt).toHaveLength(TOTAL_DARTS);
     expect(s.drift).toHaveLength(3);
   });
   it('drift is small but non-trivial', () => {
@@ -80,47 +80,74 @@ describe('seeded setup', () => {
         expect(m).toBeLessThan(7.2);
       }
   });
-  it('sway is deterministic, smooth, and grows with hold time (noticeably after 6s)', () => {
-    const s = genSetup(9).sway[0];
-    expect(swayOffset(s, 1.234)).toEqual(swayOffset(s, 1.234));
-    expect(genSetup(9).sway[1]).not.toEqual(s);
-    const a = swayOffset(s, 2);
-    const b = swayOffset(s, 2.016);
-    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(1);
-    expect(swayAmp(4)).toBeGreaterThan(swayAmp(0));
-    expect(swayAmp(9)).toBeGreaterThan(swayAmp(5) * 1.8);
+});
+
+describe('swipe throw', () => {
+  it('straight swipe at ideal speed from under the centre hits the bull', () => {
+    const p = landing(REL, swipe(IDEAL_SPEED), G);
+    expect(p.x).toBeCloseTo(0, 6);
+    expect(p.y).toBeCloseTo(0, 6);
+    expect(scorePoint(resolveThrow(REL, swipe(IDEAL_SPEED), G, { x: 0, y: 0 })).pop).toBe('BULL 50');
+  });
+  it('is deterministic', () => {
+    const d = genSetup(5).drift[1];
+    const v = swipe(3.1, 0.07);
+    expect(resolveThrow({ x: 150, y: 640 }, v, G, d)).toEqual(resolveThrow({ x: 150, y: 640 }, v, G, d));
+  });
+  it('faster lands higher, slower lower, monotonically', () => {
+    const ys = [1, 1.8, 2.5, 3.2, 4].map((u) => landing(REL, swipe(u), G).y);
+    for (let i = 1; i < ys.length; i++) expect(ys[i]).toBeGreaterThan(ys[i - 1]);
+    expect(ys[0]).toBeLessThan(-40);
+    expect(ys[4]).toBeGreaterThan(40);
+  });
+  it('absurd speeds go off the board (Miss) but stay finite', () => {
+    const hi = landing(REL, swipe(30), G);
+    const lo = landing(REL, swipe(0.4), G);
+    expect(Math.hypot(hi.x, hi.y)).toBeLessThanOrEqual(235.001);
+    expect(scorePoint(hi).ring).toBe('miss');
+    expect(lo.y).toBeLessThan(-100);
+    expect(scorePoint(landing(REL, swipe(0.1), G)).points).toBeLessThanOrEqual(3);
+  });
+  it('swipe angle and release position shift x', () => {
+    const right = landing(REL, swipe(IDEAL_SPEED, 0.1), G);
+    const left = landing(REL, swipe(IDEAL_SPEED, -0.1), G);
+    expect(right.x).toBeGreaterThan(20);
+    expect(left.x).toBeLessThan(-20);
+    expect(right.x).toBeCloseTo(-left.x, 6);
+    // landing_x = release_x + tan * distance to board-centre row
+    expect(right.x).toBeCloseTo((0.1 * (REL.y - G.cy)) / G.s, 4);
+    expect(landing({ x: 245, y: 700 }, swipe(IDEAL_SPEED), G).x).toBeCloseTo(50 / G.s, 4);
+  });
+  it('downward or near-zero swipes are not throws', () => {
+    expect(isThrow({ x: 0, y: 500 }, G.H)).toBe(false);
+    expect(isThrow({ x: 0, y: 0 }, G.H)).toBe(false);
+    expect(isThrow(swipe(1), G.H)).toBe(true);
   });
 });
 
-describe('flick', () => {
-  it('a centred moderate flick with zero sway and draft lands on the reticle', () => {
-    const aim = { x: 0, y: 103 };
-    const p = resolveThrow(aim, IDEAL_SPEED, 0, { x: 0, y: 0 });
-    expect(p).toEqual(aim);
-    expect(scorePoint(p).pop).toBe('T20 60');
+describe('swipeVelocity', () => {
+  const motion = (t: number) => ({ x: 200 + 0.02 * t, y: 700 - 2.5 * G.H * (t / 1000) });
+  const at = (ts: number[]) => ts.map((t) => ({ ...motion(t), t }));
+  it('recovers the true velocity', () => {
+    const v = swipeVelocity(at([0, 16, 32, 48, 64, 80, 96, 112]));
+    expect(v.y).toBeCloseTo(-2.5 * G.H, 3);
+    expect(v.x).toBeCloseTo(20, 3);
   });
-  it('whole band is free of error; weak drops low, hard goes high', () => {
-    expect(flickError(BAND_LO, 0).y).toBe(0);
-    expect(flickError(BAND_HI, 0).y).toBe(0);
-    expect(flickError(1, 0).y).toBeLessThan(-20);
-    expect(flickError(0, 0).y).toBeLessThan(flickError(1, 0).y);
-    expect(flickError(8, 0).y).toBeGreaterThan(40);
-    expect(flickError(100, 0).y).toBeLessThanOrEqual(90);
+  it('sparse mouse-style samples match dense samples of the same motion', () => {
+    const dense = swipeVelocity(at(Array.from({ length: 15 }, (_, i) => i * 8)));
+    const sparse = swipeVelocity(at([0, 55, 112]));
+    expect(sparse.x).toBeCloseTo(dense.x, 6);
+    expect(sparse.y).toBeCloseTo(dense.y, 6);
+    const a = landing(REL, dense, G);
+    const b = landing(REL, sparse, G);
+    expect(b.x).toBeCloseTo(a.x, 6);
+    expect(b.y).toBeCloseTo(a.y, 6);
   });
-  it('same input gives same result', () => {
-    const d = genSetup(5).drift[1];
-    expect(resolveThrow({ x: 5, y: 20 }, 3, 0.2, d)).toEqual(resolveThrow({ x: 5, y: 20 }, 3, 0.2, d));
+  it('a stale last move (>60ms before release) is a slow release', () => {
+    const s = [...at([0, 20, 40]), { x: motion(40).x, y: motion(40).y, t: 140 }];
+    expect(swipeVelocity(s)).toEqual({ x: 0, y: 0 });
   });
-  it('velocity from samples; tap detection', () => {
-    const v = flickVelocity([
-      { x: 100, y: 500, t: 0 },
-      { x: 100, y: 470, t: 30 },
-      { x: 100, y: 410, t: 60 },
-    ]);
-    expect(v.y).toBeCloseTo(-1500, 0);
-    expect(flickVelocity([{ x: 1, y: 1, t: 0 }])).toEqual({ x: 0, y: 0 });
-    expect(isTap(0.05, 0)).toBe(true);
-    expect(isTap(1, 0)).toBe(false);
-    expect(isTap(0.05, 3)).toBe(false);
+  it('too little data gives zero', () => {
+    expect(swipeVelocity([{ x: 1, y: 1, t: 0 }])).toEqual({ x: 0, y: 0 });
   });
 });
