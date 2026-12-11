@@ -93,12 +93,13 @@ function polyPath(g: CanvasRenderingContext2D, pts: { x: number; y: number }[], 
   g.closePath();
 }
 
-function chevrons(g: CanvasRenderingContext2D, r: { x: number; y: number; w: number; h: number; ax: number; ay: number }, t: number) {
+function chevrons(g: CanvasRenderingContext2D, r: { x: number; y: number; w: number; h: number; ax: number; ay: number; kind: 'boost' | 'slow' }, t: number) {
   g.save();
   g.beginPath();
   g.rect(r.x, r.y, r.w, r.h);
   g.clip();
-  g.fillStyle = 'rgba(20,80,40,0.22)';
+  // boost pads read as a lighter green, slow pads as a darker green
+  g.fillStyle = r.kind === 'boost' ? 'rgba(235,255,220,0.34)' : 'rgba(10,70,35,0.38)';
   g.fillRect(r.x, r.y, r.w, r.h);
   g.translate(r.x + r.w / 2, r.y + r.h / 2);
   g.rotate(Math.atan2(r.ay, r.ax));
@@ -287,13 +288,14 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, cam: Cam, W: num
   for (const s of h.slopes) chevrons(g, s, fx.time);
   g.restore();
 
-  // tee mat
-  g.fillStyle = 'rgba(255,255,255,0.55)';
-  roundRect(g, h.tee.x - 16, h.tee.y - 10, 32, 20, 8);
-  g.fill();
-  g.strokeStyle = 'rgba(31,37,68,0.35)';
-  g.lineWidth = 2;
+  // tee marker: a faint ring (not a pill, so it can't be mistaken for a wall)
+  g.beginPath();
+  g.arc(h.tee.x, h.tee.y, 11, 0, Math.PI * 2);
+  g.strokeStyle = 'rgba(255,255,255,0.55)';
+  g.lineWidth = 2.5;
+  g.setLineDash([4, 4]);
   g.stroke();
+  g.setLineDash([]);
 
   // cup
   g.beginPath();

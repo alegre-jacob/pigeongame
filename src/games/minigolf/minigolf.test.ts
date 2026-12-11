@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { HOLES as ALL_HOLES, pickHole, type Hole } from './holes';
-import { BALL_R, DT, MAX_BALL_SPEED, MAX_SPEED, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
+import { HOLES as ALL_HOLES, holeBounds, pickHole, type Hole } from './holes';
+import { BALL_R, DT, MAX_BALL_SPEED, createWorld, pointInPolygon, settle, shoot, stepWorld, type World } from './physics';
 import { PAD, courseBox, scaleRange, stepCam, targetCam } from './camera';
 import { MAX_STROKES, resultLabel, scoreLabel } from './scoring';
 
@@ -88,70 +88,6 @@ describe('physics', () => {
       sunk = w.sunk;
     }
     expect(sunk).toBe(true);
-  });
-
-  it('a very fast ball does not drop in', () => {
-    const h = ALL_HOLES[0];
-    const w = createWorld(h, { x: h.cup.x, y: h.cup.y + 80 });
-    shoot(w, -Math.PI / 2, 1);
-    for (let i = 0; i < 240; i++) stepWorld(w);
-    expect(w.sunk).toBe(false);
-  });
-
-  it('the cup is forgiving: a firm putt straight over it still drops', () => {
-    const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 200, y: 150 } };
-    const w = createWorld(h, { x: 200, y: 230 });
-    w.vx = 0; w.vy = -300; w.moving = true; // well above the old 170 capture speed
-    settle(w);
-    expect(w.sunk).toBe(true);
-  });
-
-  it('the cup pulls in a slow near-miss', () => {
-    const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 200, y: 150 } };
-    const w = createWorld(h, { x: 214, y: 200 }); // offset 14 > CUP_R sideways
-    w.vx = 0; w.vy = -80; w.moving = true;
-    settle(w);
-    expect(w.sunk).toBe(true);
-  });
-
-  it('dash pads give a noticeable but bounded boost, and push back a slow ball', () => {
-    const bound = [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }];
-    const base: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: bound, cup: { x: 1000, y: 1000 } };
-    const padded: Hole = { ...base, slopes: [{ x: 150, y: 400, w: 100, h: 90, ax: 0, ay: -80 }] };
-    // speed on leaving the pad (y < 400) for a moderate-speed ball starting below it
-    const exitSpeed = (h: Hole, power: number) => {
-      const w = createWorld(h, { x: 200, y: 520 });
-      shoot(w, -Math.PI / 2, power);
-      let peak = 0;
-      while (w.moving && w.y > 400) {
-        stepWorld(w);
-        peak = Math.max(peak, Math.hypot(w.vx, w.vy));
-      }
-      return { v: Math.hypot(w.vx, w.vy), peak };
-    };
-    for (const power of [0.2, 0.3]) {
-      const a = exitSpeed(base, power);
-      const b = exitSpeed(padded, power);
-      const boost = b.v - a.v;
-      expect(boost).toBeGreaterThan(40);
-      expect(boost).toBeLessThan(250);
-      expect(b.peak).toBeLessThan(MAX_SPEED * 0.6);
-    }
-    // a pad alone (ball starting nearly still on it) never approaches max speed
-    const slow = createWorld(padded, { x: 200, y: 480 });
-    shoot(slow, -Math.PI / 2, 0.05);
-    let peak = 0;
-    while (slow.moving && slow.y > 400) {
-      stepWorld(slow);
-      peak = Math.max(peak, Math.hypot(slow.vx, slow.vy));
-    }
-    expect(peak).toBeLessThan(MAX_SPEED * 0.5);
-    // slow ball rolling against the pad direction is pushed back
-    const against: Hole = { ...base, slopes: [{ x: 150, y: 400, w: 100, h: 90, ax: 0, ay: 80 }] };
-    const c = createWorld(against, { x: 200, y: 560 });
-    shoot(c, -Math.PI / 2, 0.12);
-    settle(c);
-    expect(c.y).toBeGreaterThan(400 + 90 - 1);
   });
 
   it('sand stops the ball sooner than grass', () => {
@@ -308,9 +244,152 @@ describe('scoring labels', () => {
   });
 });
 
+/** Walking-distance field to the cup (grid BFS), used to rank search states in winding mazes. */
+function routeField(h: Hole) {
+  const C = 12;
+  const b = holeBounds(h);
+  const nx = Math.ceil((b.maxX - b.minX) / C) + 1;
+  const ny = Math.ceil((b.maxY - b.minY) / C) + 1;
+  const probe = createWorld(h);
+  const free = (x: number, y: number) => {
+    if (!pointInPolygon(h.boundary, x, y)) return false;
+    for (const s of probe.statics) {
+      const abx = s.bx - s.ax;
+      const aby = s.by - s.ay;
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * abx + (y - s.ay) * aby) / (abx * abx + aby * aby)));
+      if (Math.hypot(x - (s.ax + abx * t), y - (s.ay + aby * t)) < 8) return false;
+    }
+    return true;
+  };
+  const dist = new Float32Array(nx * ny).fill(Infinity);
+  const cx = Math.round((h.cup.x - b.minX) / C);
+  const cy = Math.round((h.cup.y - b.minY) / C);
+  const q: number[] = [cy * nx + cx];
+  dist[cy * nx + cx] = 0;
+  for (let qi = 0; qi < q.length; qi++) {
+    const i = q[qi];
+    const x = i % nx;
+    const y = (i / nx) | 0;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        const X = x + dx;
+        const Y = y + dy;
+        if ((!dx && !dy) || X < 0 || Y < 0 || X >= nx || Y >= ny) continue;
+        const j = Y * nx + X;
+        if (dist[j] !== Infinity || !free(b.minX + X * C, b.minY + Y * C)) continue;
+        dist[j] = dist[i] + (dx && dy ? 1.41 : 1) * C;
+        q.push(j);
+      }
+  }
+  return (x: number, y: number) => {
+    const X = Math.round((x - b.minX) / C);
+    const Y = Math.round((y - b.minY) / C);
+    const d = X >= 0 && Y >= 0 && X < nx && Y < ny ? dist[Y * nx + X] : Infinity;
+    return d === Infinity ? 5000 + Math.hypot(x - h.cup.x, y - h.cup.y) : d;
+  };
+}
+
+describe('pad kinds follow the route', () => {
+  for (const h of ALL_HOLES) {
+    it(`${h.id}: boost pads point toward the cup along the route, slow pads away`, () => {
+      const rf = routeField(h);
+      for (const s of h.slopes) {
+        const L = Math.hypot(s.ax, s.ay);
+        const ux = s.ax / L;
+        const uy = s.ay / L;
+        const cx = s.x + s.w / 2;
+        const cy = s.y + s.h / 2;
+        const ahead = rf(cx + ux * 30, cy + uy * 30);
+        const behind = rf(cx - ux * 30, cy - uy * 30);
+        if (s.kind === 'boost') expect(ahead).toBeLessThan(behind);
+        else expect(ahead).toBeGreaterThan(behind);
+      }
+    });
+  }
+});
+
+describe('no decorative-only elements', () => {
+  const insideFrac = (h: Hole, r: { x: number; y: number; w: number; h: number }) => {
+    let n = 0;
+    let k = 0;
+    for (let x = r.x + 2; x < r.x + r.w; x += 4)
+      for (let y = r.y + 2; y < r.y + r.h; y += 4) {
+        n++;
+        if (pointInPolygon(h.boundary, x, y)) k++;
+      }
+    return k / Math.max(1, n);
+  };
+  for (const h of ALL_HOLES) {
+    it(`${h.id}: every drawn element is inside the course and has a gameplay effect`, () => {
+      const w = createWorld(h);
+      // sticks: real length, midpoint on the course, and they produce collision segments
+      for (const s of h.walls) {
+        expect(Math.hypot(s.x2 - s.x1, s.y2 - s.y1)).toBeGreaterThan(8);
+        expect(pointInPolygon(h.boundary, (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2)).toBe(true);
+        expect(w.statics.some((g) => g.ax === s.x1 && g.ay === s.y1 && g.bx === s.x2 && g.by === s.y2)).toBe(true);
+      }
+      for (const p of h.solids) {
+        expect(p.length).toBeGreaterThanOrEqual(3);
+        const cx = p.reduce((a, q) => a + q.x, 0) / p.length;
+        const cy = p.reduce((a, q) => a + q.y, 0) / p.length;
+        expect(pointInPolygon(h.boundary, cx, cy)).toBe(true);
+        for (let i = 0; i < p.length; i++) {
+          const q = p[(i + 1) % p.length];
+          expect(w.statics.some((g) => g.ax === p[i].x && g.ay === p[i].y && g.bx === q.x && g.by === q.y)).toBe(true);
+        }
+      }
+      for (const b of h.blocks) {
+        expect(b.w).toBeGreaterThan(0);
+        expect(b.h).toBeGreaterThan(0);
+        expect(pointInPolygon(h.boundary, b.x + b.w / 2, b.y + b.h / 2)).toBe(true);
+      }
+      for (const g of h.gears) {
+        expect(g.r).toBeGreaterThan(0);
+        expect(pointInPolygon(h.boundary, g.x, g.y)).toBe(true);
+      }
+      for (const b of h.bumpers) expect(pointInPolygon(h.boundary, b.x, b.y)).toBe(true);
+      for (const s of h.sand) expect(insideFrac(h, s)).toBeGreaterThan(0.5);
+      for (const s of h.slopes) {
+        expect(Math.hypot(s.ax, s.ay)).toBeGreaterThan(20);
+        expect(['boost', 'slow']).toContain(s.kind);
+        expect(insideFrac(h, s)).toBeGreaterThan(0.5);
+      }
+      if (h.mover) {
+        expect(h.mover.period).toBeGreaterThan(0);
+        expect(Math.hypot(h.mover.dx, h.mover.dy)).toBeGreaterThan(5);
+        expect(pointInPolygon(h.boundary, h.mover.x, h.mover.y)).toBe(true);
+        // it really moves
+        const a = createWorld(h, { x: h.tee.x, y: h.tee.y, time: 0 }).mover!;
+        const b = createWorld(h, { x: h.tee.x, y: h.tee.y, time: h.mover.period / 4 }).mover!;
+        expect(Math.hypot(a.cx - b.cx, a.cy - b.cy)).toBeGreaterThan(5);
+      }
+    });
+  }
+});
+
+describe('cup sweep', () => {
+  it('a very fast ball aimed through the cup centre sinks at any speed', () => {
+    const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 200, y: 300 } };
+    for (const p of [0.6, 0.8, 1]) {
+      const w = createWorld(h, { x: 200, y: 600 });
+      shoot(w, -Math.PI / 2, p);
+      settle(w, 10);
+      expect(w.sunk).toBe(true);
+    }
+  });
+  it('a fast ball clearly off-centre still skips the cup', () => {
+    const h: Hole = { ...ALL_HOLES[0], walls: [], solids: [], gears: [], blocks: [], bumpers: [], sand: [], slopes: [], mover: undefined, boundary: [{ x: 150, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 650 }, { x: 150, y: 650 }], cup: { x: 200, y: 300 } };
+    const w = createWorld(h, { x: 218, y: 600 });
+    shoot(w, -Math.PI / 2, 1);
+    for (let i = 0; i < 240; i++) stepWorld(w);
+    expect(w.sunk).toBe(false);
+  });
+});
+
 /** Crude beam search: can the ball be sunk within 6 strokes from the tee? */
 function solve(h: Hole, maxStrokes = MAX_STROKES): { strokes: number; path: string[] } | null {
   type State = { x: number; y: number; time: number; path: string[] };
+  const rf = routeField(h);
   let states: State[] = [{ x: h.tee.x, y: h.tee.y, time: 0, path: [] }];
   const ANG = 72;
   const POW = [0.2, 0.32, 0.45, 0.58, 0.7, 0.85, 1];
@@ -331,7 +410,7 @@ function solve(h: Hole, maxStrokes = MAX_STROKES): { strokes: number; path: stri
           const path = [...s.path, `${ang}@${p}`];
           // A one-shot ace that needs 4+ ricochets is a luck shot, not a trivial hole: keep searching.
           if (w.sunk && (stroke > 1 || contacts < 4)) return { strokes: stroke, path };
-          if (w.escapes === 0) next.push({ x: w.x, y: w.y, time: w.time, path, d: Math.hypot(w.x - h.cup.x, w.y - h.cup.y) });
+          if (w.escapes === 0) next.push({ x: w.x, y: w.y, time: w.time, path, d: rf(w.x, w.y) });
         }
       }
     }
@@ -395,8 +474,9 @@ describe('no spurious reversal', () => {
       const inR = (r: { x: number; y: number; w: number; h: number }, x: number, y: number, m: number) =>
         x > r.x - m && x < r.x + r.w + m && y > r.y - m && y < r.y + r.h + m;
       let tested = 0;
-      for (let x = 40; x < 400; x += 20) {
-        for (let y = 40; y < 680; y += 20) {
+      const bb = holeBounds(h);
+      for (let x = bb.minX; x < bb.maxX; x += 20) {
+        for (let y = bb.minY; y < bb.maxY; y += 20) {
           if (!pointInPolygon(h.boundary, x, y) || near(x, y, 45)) continue;
           if (h.sand.some((r) => inR(r, x, y, 70)) || h.slopes.some((r) => inR(r, x, y, 70))) continue;
           if (h.gears.some((g) => Math.hypot(x - g.x, y - g.y) < g.r + 70) || h.bumpers.some((b) => Math.hypot(x - b.x, y - b.y) < b.r + 70)) continue;

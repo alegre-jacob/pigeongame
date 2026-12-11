@@ -27,6 +27,8 @@ export const CUP_CAPTURE_SPEED = 330;
 /** Slope/dash pads: authored ax/ay values are multiplied by this (units/s^2). */
 export const SLOPE_GAIN = 5;
 /** The cup gently pulls the ball in within this radius, so near-misses can drop. */
+/** A ball whose swept path passes within CUP_R * CUP_SWEEP of the cup centre always sinks, at any speed. */
+export const CUP_SWEEP = 0.55;
 export const CUP_PULL_R = CUP_R * 2.2;
 export const CUP_PULL_A = 900;
 const REST_V = 12;
@@ -428,6 +430,8 @@ export function stepWorld(w: World) {
   }
 
   // Integrate
+  const prevX = w.x;
+  const prevY = w.y;
   w.x += w.vx * DT;
   w.y += w.vy * DT;
 
@@ -439,6 +443,25 @@ export function stepWorld(w: World) {
     collideGears(w);
   }
   sp = Math.hypot(w.vx, w.vy);
+
+  // Cup: swept dead-centre test along this step's path (any speed)
+  {
+    const sx = w.x - prevX;
+    const sy = w.y - prevY;
+    const l2 = sx * sx + sy * sy;
+    let t = l2 > 0 ? ((h.cup.x - prevX) * sx + (h.cup.y - prevY) * sy) / l2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    if (Math.hypot(prevX + sx * t - h.cup.x, prevY + sy * t - h.cup.y) <= CUP_R * CUP_SWEEP) {
+      w.x = h.cup.x;
+      w.y = h.cup.y;
+      w.sunk = true;
+      w.moving = false;
+      w.vx = 0;
+      w.vy = 0;
+      w.events.push({ type: 'sunk' });
+      return;
+    }
+  }
 
   // Cup
   const cdx = h.cup.x - w.x;
