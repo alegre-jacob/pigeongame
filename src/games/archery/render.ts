@@ -63,7 +63,6 @@ export interface View {
   /** 1 -> 0 over ~0.12s right after the hard cut back to the far view. */
   cutFlash: number;
   end: EndConfig;
-  endIdx: number;
   /** 0-based arrow index in the current end (the one being shot / just shot). */
   arrowIdx: number;
   phase: Phase;
@@ -86,7 +85,6 @@ export interface View {
   flight: null | { p: number; impact: Vec };
   pop: null | StuckArrow;
   total: number;
-  endTotal: number | null;
   hint: boolean;
 }
 
@@ -685,8 +683,8 @@ function drawBanner(g: G, v: View) {
   g.save();
   g.globalAlpha = a;
   panel(g, x, y, bw, bh, '#FFF6E9');
-  text(g, `End ${v.endIdx + 1}`, v.w / 2, y + 38, 40, C.coral, 'center', 0);
-  text(g, `${v.end.distance}m`, v.w / 2, y + 82, 30, C.ink);
+  text(g, "Today's range", v.w / 2, y + 30, 17, C.inkSoft);
+  text(g, `${v.end.distance}m`, v.w / 2, y + 78, 52, C.coral, 'center', 0);
   const wl = `Wind ${v.wind.speed.toFixed(1)} ${windGlyph(v.wind.angle)}`;
   text(g, wl, v.w / 2, y + 120, 18, C.inkSoft);
   g.restore();
@@ -747,12 +745,6 @@ export function render(g: G, v: View) {
     g.globalAlpha = a;
     text(g, 'Hold to draw · drag to aim · release to shoot', v.w / 2, v.h * 0.66, 15, '#FFFFFF', 'center', 5);
     g.restore();
-  }
-  if (v.phase === 'landed' && v.endTotal !== null && v.phaseT > 0.5) {
-    const w = 140;
-    const y = v.h * 0.84;
-    panel(g, v.w / 2 - w / 2, y, w, 40, '#FFF6E9');
-    text(g, `End ${v.endIdx + 1}: ${v.endTotal} pts`, v.w / 2, y + 21, 17, C.ink);
   }
   if (v.phase === 'banner') drawBanner(g, v);
   if (v.cutFlash > 0) {

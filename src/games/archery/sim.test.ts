@@ -3,7 +3,9 @@ import { mulberry32 } from '../../core/seed';
 import {
   AIM_SECS,
   DRAW_SECS,
+  MAX_DISTANCE,
   MAX_SCORE,
+  MIN_DISTANCE,
   START_MAX,
   START_MIN,
   AIM_GAIN,
@@ -64,22 +66,33 @@ describe('conditions', () => {
     }
     expect(differing / pairs).toBeGreaterThan(0.99);
   });
-  it('wind is a 0.0-5.0 number with one decimal and rises across ends; distances increase', () => {
-    let sum1 = 0;
-    let sum3 = 0;
-    for (let s = 1; s <= 200; s++) {
-      const [a, b, c] = genConditions(s * 7919);
-      expect(a.distance).toBeLessThan(b.distance);
-      expect(b.distance).toBeLessThan(c.distance);
-      for (const w of [...a.winds, ...b.winds, ...c.winds]) {
+  it('one set per day; distance is 20-70m in 5m steps and spread evenly; wind is a 0.0-5.0 number with one decimal', () => {
+    const counts = new Map<number, number>();
+    for (let s = 1; s <= 2200; s++) {
+      const day = genConditions(s * 7919);
+      expect(day).toHaveLength(1);
+      const [e] = day;
+      expect(e.distance).toBeGreaterThanOrEqual(MIN_DISTANCE);
+      expect(e.distance).toBeLessThanOrEqual(MAX_DISTANCE);
+      expect(e.distance % 5).toBe(0);
+      counts.set(e.distance, (counts.get(e.distance) ?? 0) + 1);
+      expect(e.winds).toHaveLength(3);
+      for (const w of e.winds) {
         expect(w.speed).toBeGreaterThanOrEqual(0);
         expect(w.speed).toBeLessThanOrEqual(5);
         expect(Math.abs(w.speed * 10 - Math.round(w.speed * 10))).toBeLessThan(1e-9);
       }
-      sum1 += a.winds[0].speed;
-      sum3 += c.winds[0].speed;
     }
-    expect(sum3).toBeGreaterThan(sum1 * 1.5);
+    expect(counts.size).toBe(11); // 20,25,...,70 all occur
+    for (const n of counts.values()) {
+      expect(n).toBeGreaterThan(120); // ~200 expected each
+      expect(n).toBeLessThan(290);
+    }
+  });
+  it('different seeds give different days', () => {
+    const ds = new Set<number>();
+    for (let s = 1; s <= 60; s++) ds.add(genConditions(s)[0].distance);
+    expect(ds.size).toBeGreaterThan(6);
   });
   it('start offsets are 0.45-0.85 radii away and never in the top 60-degree wedge', () => {
     for (let s = 1; s <= 50; s++)
@@ -240,7 +253,7 @@ describe('scoring', () => {
     expect(scoreShot({ x: 1.0001, y: 0 })).toEqual({ ring: 0 });
     expect(scoreShot({ x: 3, y: 3 }).ring).toBe(0);
   });
-  it('max score constant is 90', () => expect(MAX_SCORE).toBe(90));
+  it('max score constant is 30 (one set of 3 arrows)', () => expect(MAX_SCORE).toBe(30));
 });
 
 describe('ballistics', () => {
@@ -392,24 +405,22 @@ describe('far-view layout', () => {
   });
 });
 
-const SD_PX = 8;
-
-describe('tuning (Monte Carlo: far-view scale, finger error in screen px, start offset, lag, sway, per-shot wind)', () => {
+describe('tuning (Monte Carlo over daily seeds: far-view scale, finger error in screen px, start offset, lag, sway, per-shot wind)', () => {
   const W = 390;
   const H = 760;
-  /** Human: finger error in screen px (converted to tu through the reticle gain and the face radius). */
-  function avg(samples: number, compensate: boolean, endIdx: number, sdPx: number) {
-    const rng = mulberry32(99);
+  type Skill = { sdPx: number; comp: number };
+  /** One day's 3 arrows for a simulated human. comp = fraction of the wind correction the player applies. */
+  function playDay(seed: number, skill: Skill, rng: () => number) {
     const gauss = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
-    let sum = 0;
-    for (let i = 0; i < samples; i++) {
-      const e = genConditions(1000 + i)[endIdx];
-      const R = layout(W, H, e.distance).R;
-      const a = i % 3;
+    const e = genConditions(seed)[0];
+    const R = layout(W, H, e.distance).R;
+    let total = 0;
+    for (let a = 0; a < 3; a++) {
       const wind = e.winds[a];
       const sw = e.sway[a];
-      const goal: Vec = compensate ? perfectAim(e.distance, wind) : { x: 0, y: 0 };
-      const sd = (sdPx * AIM_GAIN) / R;
+      const p = perfectAim(e.distance, wind);
+      const goal: Vec = { x: p.x * skill.comp, y: p.y * skill.comp };
+      const sd = (skill.sdPx * AIM_GAIN) / R;
       const target = { x: goal.x + gauss() * sd, y: goal.y + gauss() * sd };
       const settle = 0.6 + rng() * 0.9;
       let s: SpringState = { x: sw.start.x, y: sw.start.y, vx: 0, vy: 0 };
@@ -417,21 +428,52 @@ describe('tuning (Monte Carlo: far-view scale, finger error in screen px, start 
       for (let k = 0; k < steps; k++) s = springStep(s, target, 1 / 60);
       const held = RING_AT + settle;
       const sway = swayOffset(sw, held, aimElapsed(held));
-      sum += scoreShot(impactPoint({ x: s.x + sway.x, y: s.y + sway.y }, e.distance, wind)).ring;
+      total += scoreShot(impactPoint({ x: s.x + sway.x, y: s.y + sway.y }, e.distance, wind)).ring;
     }
-    return sum / samples;
+    return { total, distance: e.distance };
   }
-  it('a compensating player averages 8.5-9; a naive centre-aimer on the last end lands ~6-7', () => {
-    const strong = [0, 1, 2].map((e) => avg(900, true, e, SD_PX));
-    const naive3 = avg(900, false, 2, SD_PX);
-        for (const x of strong) {
-      expect(x).toBeGreaterThanOrEqual(8.2);
-      expect(x).toBeLessThanOrEqual(9.4);
+  function stats(skill: Skill, n = 3000) {
+    const rng = mulberry32(7);
+    const totals: number[] = [];
+    const byDist = new Map<number, number[]>();
+    for (let i = 0; i < n; i++) {
+      const r = playDay(5000 + i * 13, skill, rng);
+      totals.push(r.total);
+      byDist.set(r.distance, [...(byDist.get(r.distance) ?? []), r.total]);
     }
-    const mean = strong.reduce((a, b) => a + b, 0) / 3;
-    expect(mean).toBeGreaterThanOrEqual(8.5);
-    expect(mean).toBeLessThanOrEqual(9);
-    expect(naive3).toBeGreaterThanOrEqual(6);
-    expect(naive3).toBeLessThanOrEqual(7.2);
+    const mean = totals.reduce((a, b) => a + b, 0) / n;
+    const sd = Math.sqrt(totals.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
+    const dist = [...byDist.entries()].sort((a, b) => a[0] - b[0]).map(([d, t]) => [d, t.reduce((a, b) => a + b, 0) / t.length] as const);
+    return { mean, sd, dist };
+  }
+  it('score means order by skill; a strong player averages ~8-9 per arrow (24-27 of 30)', () => {
+    const strong = stats({ sdPx: 8, comp: 1 });
+    const good = stats({ sdPx: 12, comp: 1 });
+    const average = stats({ sdPx: 16, comp: 0.85 });
+    const casual = stats({ sdPx: 22, comp: 0.5 });
+    expect(strong.mean).toBeGreaterThanOrEqual(24);
+    expect(strong.mean).toBeLessThanOrEqual(27);
+    expect(strong.mean).toBeGreaterThan(good.mean);
+    expect(good.mean).toBeGreaterThan(average.mean);
+    expect(average.mean).toBeGreaterThan(casual.mean);
+    // typical field: the registry prior should sit between "average" and "good"
+    expect(average.mean).toBeGreaterThanOrEqual(17);
+    expect(good.mean).toBeLessThanOrEqual(24);
+    for (const st of [strong, good, average, casual]) {
+      expect(st.sd).toBeGreaterThan(1.5);
+      expect(st.sd).toBeLessThan(6.5);
+    }
+  });
+  it('distance spreads difficulty: 20m days score higher than 70m days; naive aim on 65-70m lands ~5-7 per arrow', () => {
+    const strong = stats({ sdPx: 8, comp: 1 }, 4000);
+    const near = strong.dist.find(([d]) => d === 20)![1] / 3;
+    const far = strong.dist.find(([d]) => d === 70)![1] / 3;
+    expect(near - far).toBeGreaterThan(0.5);
+    const naive = stats({ sdPx: 12, comp: 0 }, 4000);
+    for (const d of [65, 70]) {
+      const m = naive.dist.find(([dd]) => dd === d)![1] / 3;
+      expect(m).toBeGreaterThanOrEqual(5);
+      expect(m).toBeLessThanOrEqual(7);
+    }
   });
 });

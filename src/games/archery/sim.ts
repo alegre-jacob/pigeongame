@@ -8,7 +8,8 @@
 import { mulberry32, randInt, randRange } from '../../core/seed';
 
 // ---- structure -----------------------------------------------------------
-export const ENDS = 3;
+/** One set of arrows per day. */
+export const ENDS = 1;
 export const ARROWS_PER_END = 3;
 export const MAX_SCORE = ENDS * ARROWS_PER_END * 10;
 
@@ -22,7 +23,7 @@ export const RING_AT = DRAW_SECS + RING_DELAY;
 /** Ring appears this long after full draw; time from ring appearing to auto-fire. */
 export const AIM_SECS = 3.5;
 /** Reticle px moved per finger/mouse px. */
-export const AIM_GAIN = 0.6;
+export const AIM_GAIN = 0.75;
 
 // ---- ballistics (tuned, see report) ------------------------------------------
 /** Target-units of drift per (wind unit * metre). Displayed wind 4.0 at 70m ~ 0.5 tu (ring 5/6). Linear in the displayed number. */
@@ -113,26 +114,23 @@ export interface Vec {
   y: number;
 }
 
+export const MIN_DISTANCE = 20;
+export const MAX_DISTANCE = 70;
+/** Per-arrow wind (displayed number) is drawn uniformly from this range, independent of distance. */
+export const WIND_MIN = 0.3;
+export const WIND_MAX = 5.0;
+
 /** Whole daily setup: identical for every player with the same seed. */
 export function genConditions(seed: number): EndConfig[] {
   const rng = mulberry32((seed ^ 0xa4c1e5) >>> 0);
-  const distRanges: [number, number][] = [
-    [6, 7], // 30..35 step 5
-    [9, 11], // 45..55
-    [13, 15], // 65..75
-  ];
-  const windRanges: [number, number][] = [
-    [0.3, 2.0],
-    [1.0, 3.5],
-    [2.0, 5.0],
-  ];
   const ends: EndConfig[] = [];
   for (let e = 0; e < ENDS; e++) {
-    const distance = randInt(rng, distRanges[e][0], distRanges[e][1]) * 5;
+    // today's range: 20..70m in 5m steps, uniform over the seed space
+    const distance = randInt(rng, MIN_DISTANCE / 5, MAX_DISTANCE / 5) * 5;
     const winds: Wind[] = [];
     const sway: SwaySeed[] = [];
     for (let a = 0; a < ARROWS_PER_END; a++) {
-      winds.push({ speed: Math.round(randRange(rng, windRanges[e][0], windRanges[e][1]) * 10) / 10, angle: randRange(rng, 0, Math.PI * 2) });
+      winds.push({ speed: Math.round(randRange(rng, WIND_MIN, WIND_MAX) * 10) / 10, angle: randRange(rng, 0, Math.PI * 2) });
       const sr = randRange(rng, START_MIN, START_MAX);
       // any direction except the 60-degree wedge pointing straight up
       const sa = Math.PI / 2 + START_UP_EXCLUDE + randRange(rng, 0, Math.PI * 2 - 2 * START_UP_EXCLUDE);

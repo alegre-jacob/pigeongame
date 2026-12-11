@@ -44,7 +44,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let arrowIdx = 0;
   let total = 0;
   let tens = 0;
-  const endScores = [0, 0, 0];
+  const arrowScores: number[] = [];
   let stuck: StuckArrow[] = [];
   let pop: StuckArrow | null = null;
   let hint = true;
@@ -77,7 +77,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     const wind = ends[endIdx].winds[Math.min(arrowIdx, ARROWS_PER_END - 1)];
     ctx.onHud({
       score: `${total} pts`,
-      status: `End ${endIdx + 1} / ${ENDS} · Arrow ${Math.min(arrowIdx + 1, ARROWS_PER_END)} / ${ARROWS_PER_END} · Wind ${wind.speed.toFixed(1)} ${windGlyph(wind.angle)}`,
+      status: `${ends[endIdx].distance}m · Arrow ${Math.min(arrowIdx + 1, ARROWS_PER_END)} / ${ARROWS_PER_END} · Wind ${wind.speed.toFixed(1)} ${windGlyph(wind.angle)}`,
     });
   };
 
@@ -126,7 +126,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   const land = () => {
     const sc = scoreShot(impact);
     total += sc.ring;
-    endScores[endIdx] += sc.ring;
+    arrowScores.push(sc.ring);
     if (sc.ring === 10) tens++;
     const arrow: StuckArrow = { x: impact.x, y: impact.y, ring: sc.ring, age: 0 };
     if (sc.ring > 0) stuck.push(arrow);
@@ -167,11 +167,12 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     setPhase('finished');
     sfx.done();
     ctx.onFinish(total, {
-      summary: `${total} pts · ${tens} ${tens === 1 ? 'ten' : 'tens'}`,
+      summary: `${total} pts · ${tens} ${tens === 1 ? 'ten' : 'tens'} · ${ends[0].distance}m`,
       stats: [
-        { label: 'End 1', value: String(endScores[0]) },
-        { label: 'End 2', value: String(endScores[1]) },
-        { label: 'End 3', value: String(endScores[2]) },
+        { label: 'Arrow 1', value: String(arrowScores[0] ?? 0) },
+        { label: 'Arrow 2', value: String(arrowScores[1] ?? 0) },
+        { label: 'Arrow 3', value: String(arrowScores[2] ?? 0) },
+        { label: 'Distance', value: `${ends[0].distance}m` },
         { label: 'Tens', value: String(tens) },
       ],
     });
@@ -273,7 +274,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       wind: curWind(),
       prevWind,
       windT,
-      endIdx,
       arrowIdx,
       phase,
       phaseT,
@@ -286,7 +286,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       flight: phase === 'flying' ? { p: Math.min(1, phaseT / flightDur), impact } : null,
       pop,
       total,
-      endTotal: arrowIdx === ARROWS_PER_END - 1 ? endScores[endIdx] : null,
       hint,
     };
     render(stage.ctx, view);
