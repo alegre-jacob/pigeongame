@@ -313,10 +313,13 @@ function advance(b: Ball) {
       b.mv = true;
     }
   } else b.mv = false;
-  // vertical-axis spin decays slowly on its own
+  // vertical-axis spin decays slowly while the ball travels; once the ball has stopped,
+  // spin on the spot dies out fast (well under a second) so the turn isn't held up by it
   if (b.wz !== 0) {
-    const d = 3 * DT;
-    b.wz = Math.abs(b.wz) <= d ? 0 : (b.wz - Math.sign(b.wz) * d) * (1 - 0.25 * DT);
+    const still = b.vx === 0 && b.vy === 0;
+    const d = (still ? 30 : 3) * DT;
+    const k = still ? 1 - 5 * DT : 1 - 0.25 * DT;
+    b.wz = Math.abs(b.wz) <= d ? 0 : (b.wz - Math.sign(b.wz) * d) * k;
     if (b.wz !== 0) b.mv = true;
   }
   b.x += b.vx * DT;
