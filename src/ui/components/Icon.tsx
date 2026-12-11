@@ -29,7 +29,10 @@ export type IconName =
   | 'star'
   | 'bread'
   | 'drop'
-  | 'egg';
+  | 'egg'
+  | 'flag'
+  | 'target'
+  | 'info';
 
 const TINT = { fill: 'currentColor', fillOpacity: 0.18 } as const;
 
@@ -158,6 +161,27 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   drop: <path d="M12 3.5c3 4 6 7.2 6 10.5a6 6 0 0 1-12 0c0-3.3 3-6.5 6-10.5z" {...TINT} />,
+  flag: (
+    <>
+      <path d="M7 21V4" />
+      <path d="M7 4.5h10l-2.5 3.5L17 11.5H7" {...TINT} />
+      <path d="M4 21h8" />
+    </>
+  ),
+  target: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="4.5" {...TINT} />
+      <circle cx="12" cy="12" r="1" fill="currentColor" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="8.5" {...TINT} />
+      <path d="M12 11v5.5" />
+      <circle cx="12" cy="7.75" r=".6" fill="currentColor" />
+    </>
+  ),
   egg: (
     <>
       <path d="M12 3.5c3.5 0 6.5 5.5 6.5 10a6.5 6.5 0 0 1-13 0c0-4.5 3-10 6.5-10z" {...TINT} />

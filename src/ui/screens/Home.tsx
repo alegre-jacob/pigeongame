@@ -1,4 +1,7 @@
+import { useCallback, useState } from 'react';
 import type { GameMeta } from '../../core/types';
+import { GameInfoModal } from '../components/GameInfoModal';
+import { uiTap } from '../sound';
 import type { RunState } from '../../services/storage';
 import { prettyDay } from '../../services/dates';
 import { Button, IconButton } from '../components/Button';
@@ -34,6 +37,8 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
   const started = run.results.some(Boolean) || run.started != null;
   const cta = complete ? 'See results' : started ? 'Continue' : 'Play';
   const again = complete && infinite;
+  const [info, setInfo] = useState<number | null>(null);
+  const closeInfo = useCallback(() => setInfo(null), []);
 
   return (
     <div className="screen home">
@@ -65,17 +70,28 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
           const isNext = i === next;
           const pct = rec?.ranking?.percentile;
           return (
-            <li
-              key={g.id}
-              className={`game-card card slide-up${rec ? ' is-done' : ''}${isNext ? ' is-next' : ''}`}
-              style={{ animationDelay: `${80 + i * 70}ms` }}
-            >
+            <li key={g.id} className="slide-up" style={{ animationDelay: `${80 + i * 70}ms` }}>
+              <button
+                type="button"
+                className={`game-card card${rec ? ' is-done' : ''}${isNext ? ' is-next' : ''}`}
+                aria-label={`How to play ${g.name}`}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  uiTap();
+                  setInfo(i);
+                }}
+              >
               <div className={`game-emoji bg-${SLOT_TONES[i % 3]}`} aria-hidden="true">
                 <GameIcon id={g.id} size={34} />
               </div>
               <div className="game-info">
                 <div className="game-name">{g.name}</div>
-                <span className={`tag tag-${g.category}`}>{g.category === 'word' ? 'Word' : 'Skill'}</span>
+                <span className="game-tagrow">
+                  <span className={`tag tag-${g.category}`}>{g.category === 'word' ? 'Word' : 'Skill'}</span>
+                  <span className="card-info-hint" aria-hidden="true">
+                    <Icon name="info" size={16} /> How to play
+                  </span>
+                </span>
               </div>
               <div className="game-state">
                 {rec ? (
@@ -96,6 +112,7 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
                   <span className="later-label">Game {i + 1}</span>
                 )}
               </div>
+              </button>
             </li>
           );
         })}
@@ -128,6 +145,11 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
         {!again && <Countdown onZero={onRollover} />}
         <p className="fine">Three tiny games. One score. Same puzzles for everyone, every day.</p>
       </footer>
+      <GameInfoModal
+        meta={info != null ? lineup[info] ?? null : null}
+        tone={info != null ? `bg-${SLOT_TONES[info % 3]}` : undefined}
+        onClose={closeInfo}
+      />
     </div>
   );
 }
