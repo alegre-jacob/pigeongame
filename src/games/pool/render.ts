@@ -1,0 +1,608 @@
+import { roundRect, theme } from '../../core/theme';
+import { BALL_R, CORNER_GAP, POCKETS, SIDE_GAP, TABLE_H, TABLE_W } from './physics';
+import type { Group } from './table';
+
+const C = theme.color;
+const INK = C.ink;
+
+export const FELT = '#4FBF74';
+export const FELT_DARK = '#3E9E5C';
+export const CUSHION = '#2F8450';
+
+export const BALL_COLORS = [C.sun, C.sky, C.coral, C.grape, '#FF9F43', C.teal, '#B5543A'];
+export const ballColor = (id: number) => (id === 8 ? INK : BALL_COLORS[((id - 1) % 8) % 7]);
+export const isStripe = (id: number) => id >= 9;
+
+export interface Layout {
+  W: number;
+  H: number;
+  sc: number;
+  /** playfield origin (px) */
+  tx: number;
+  ty: number;
+  tw: number;
+  th: number;
+  rail: number;
+  fx: number;
+  fy: number;
+  fw: number;
+  fh: number;
+  slider: { x: number; y0: number; y1: number; w: number };
+  spin: { x: number; y: number; r: number };
+  trayY: number;
+}
+
+export function computeLayout(W: number, H: number): Layout {
+  const topPad = 46;
+  const bottomPad = 58;
+  const gut = 46;
+  const rail = 15;
+  const sc = Math.min((W - 2 * gut - 2 * rail) / TABLE_W, (H - topPad - bottomPad - 2 * rail) / TABLE_H, 4.2);
+  const tw = TABLE_W * sc;
+  const th = TABLE_H * sc;
+  const fw = tw + 2 * rail;
+  const fh = th + 2 * rail;
+  const fx = (W - fw) / 2;
+  const fy = topPad + (H - topPad - bottomPad - fh) / 2;
+  const tx = fx + rail;
+  const ty = fy + rail;
+  return {
+    W, H, sc, tx, ty, tw, th, rail, fx, fy, fw, fh,
+    slider: { x: Math.max(20, fx - 24), y0: ty + th * 0.1, y1: ty + th * 0.7, w: 28 },
+    spin: { x: Math.min(W - 22, fx + fw + 24), y: ty + th * 0.18, r: 19 },
+    trayY: fy + fh + 30,
+  };
+}
+
+export const px = (L: Layout, x: number) => L.tx + x * L.sc;
+export const py = (L: Layout, y: number) => L.ty + y * L.sc;
+
+export function drawBackground(g: CanvasRenderingContext2D, W: number, H: number) {
+  g.fillStyle = C.bg;
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(31,37,68,0.05)';
+  for (let y = 12; y < H; y += 28) for (let x = ((y / 28) % 2) * 14 + 6; x < W; x += 28) {
+    g.beginPath();
+    g.arc(x, y, 1.6, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+export function drawTable(g: CanvasRenderingContext2D, L: Layout, called: number | null, callMode: boolean, t: number) {
+  // sticker shadow
+  g.fillStyle = INK;
+  roundRect(g, L.fx, L.fy + theme.shadowY + 1, L.fw, L.fh, 22);
+  g.fill();
+  // wood frame
+  roundRect(g, L.fx, L.fy, L.fw, L.fh, 22);
+  g.fillStyle = C.wood;
+  g.fill();
+  g.lineWidth = theme.outline;
+  g.strokeStyle = INK;
+  g.stroke();
+  // diamonds on the wood
+  g.fillStyle = C.sand;
+  for (let i = 1; i < 8; i++) {
+    const y = L.ty + (L.th * i) / 8;
+    if (i === 4) continue;
+    for (const x of [L.fx + L.rail * 0.4, L.fx + L.fw - L.rail * 0.4]) {
+      g.beginPath();
+      g.arc(x, y, 2.2, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  for (let i = 1; i < 4; i++) {
+    const x = L.tx + (L.tw * i) / 4;
+    for (const y of [L.fy + L.rail * 0.4, L.fy + L.fh - L.rail * 0.4]) {
+      g.beginPath();
+      g.arc(x, y, 2.2, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // cushions
+  const cu = 6;
+  roundRect(g, L.tx - cu, L.ty - cu, L.tw + 2 * cu, L.th + 2 * cu, 12);
+  g.fillStyle = CUSHION;
+  g.fill();
+  g.lineWidth = 2;
+  g.strokeStyle = INK;
+  g.stroke();
+  // felt
+  g.fillStyle = FELT;
+  g.fillRect(L.tx, L.ty, L.tw, L.th);
+  // felt weave stripes
+  g.save();
+  g.beginPath();
+  g.rect(L.tx, L.ty, L.tw, L.th);
+  g.clip();
+  g.fillStyle = 'rgba(255,255,255,0.06)';
+  for (let y = 0; y < L.th; y += 26) g.fillRect(L.tx, L.ty + y, L.tw, 13);
+  // head string + foot spot
+  g.strokeStyle = 'rgba(255,255,255,0.28)';
+  g.lineWidth = 1.5;
+  g.setLineDash([5, 5]);
+  g.beginPath();
+  g.moveTo(L.tx, py(L, TABLE_H * 0.75));
+  g.lineTo(L.tx + L.tw, py(L, TABLE_H * 0.75));
+  g.stroke();
+  g.setLineDash([]);
+  g.fillStyle = 'rgba(255,255,255,0.35)';
+  g.beginPath();
+  g.arc(px(L, TABLE_W / 2), py(L, TABLE_H * 0.25), 2.5, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+  // pockets
+  POCKETS.forEach((p, i) => {
+    const cx = px(L, p.x) + p.ax * 3;
+    const cy = py(L, p.y) + p.ay * 3;
+    const r = (p.corner ? 7.6 : 6.4) * L.sc * 0.82 + (p.corner ? 1 : 0);
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.fillStyle = INK;
+    g.fill();
+    g.beginPath();
+    g.arc(cx - p.ax * 1.5, cy - p.ay * 1.5, r * 0.62, 0, Math.PI * 2);
+    g.fillStyle = '#0d1030';
+    g.fill();
+    if (callMode) {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 5 + i);
+      g.beginPath();
+      g.arc(px(L, p.x), py(L, p.y), r + 5 + pulse * 3, 0, Math.PI * 2);
+      g.lineWidth = 3;
+      g.strokeStyle = called === i ? C.sun : `rgba(255,255,255,${0.55 + pulse * 0.4})`;
+      g.stroke();
+    }
+    if (called === i) {
+      g.beginPath();
+      g.arc(px(L, p.x), py(L, p.y), r + 5, 0, Math.PI * 2);
+      g.lineWidth = 4;
+      g.strokeStyle = C.sun;
+      g.stroke();
+      g.fillStyle = C.sun;
+      g.font = `700 ${Math.round(r)}px ${theme.font.display}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('8', px(L, p.x) + (p.ax === 0 ? 0 : -p.ax * r * 1.9), py(L, p.y) + (p.ay === 0 ? 0 : -p.ay * r * 1.9) + (p.ay === 0 ? 0 : 0));
+    }
+  });
+  void CORNER_GAP;
+  void SIDE_GAP;
+  void FELT_DARK;
+}
+
+/** Cartoon ball. (x,y) px centre, r px radius. */
+export function drawBall(g: CanvasRenderingContext2D, x: number, y: number, r: number, id: number, alpha = 1, spinAngle = 0) {
+  g.save();
+  g.globalAlpha = alpha;
+  // soft drop shadow
+  g.fillStyle = 'rgba(31,37,68,0.28)';
+  g.beginPath();
+  g.ellipse(x + r * 0.12, y + r * 0.2 + 1, r, r * 0.95, 0, 0, Math.PI * 2);
+  g.fill();
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fillStyle = id === 0 ? '#FFFFFF' : isStripe(id) ? '#FFFFFF' : ballColor(id);
+  g.fill();
+  if (isStripe(id)) {
+    g.save();
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.clip();
+    g.translate(x, y);
+    g.rotate(spinAngle);
+    g.fillStyle = ballColor(id);
+    g.fillRect(-r, -r * 0.62, r * 2, r * 1.24);
+    g.restore();
+  }
+  if (id !== 0) {
+    g.beginPath();
+    g.arc(x, y, r * 0.5, 0, Math.PI * 2);
+    g.fillStyle = '#fff';
+    g.fill();
+    g.fillStyle = INK;
+    g.font = `800 ${Math.max(7, r * 0.75)}px ${theme.font.display}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(String(id), x, y + r * 0.05);
+  }
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.lineWidth = 2;
+  g.strokeStyle = INK;
+  g.stroke();
+  // shine
+  g.beginPath();
+  g.arc(x - r * 0.4, y - r * 0.42, r * 0.2, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.fill();
+  g.restore();
+}
+
+export function drawAimGuide(
+  g: CanvasRenderingContext2D, L: Layout,
+  cue: { x: number; y: number }, angle: number,
+  hit: { gx: number; gy: number; hitId: number | null; ox: number; oy: number; cx: number; cy: number; cueKeep: number },
+  alpha: number,
+) {
+  const r = BALL_R * L.sc;
+  const x0 = px(L, cue.x);
+  const y0 = py(L, cue.y);
+  const x1 = px(L, hit.gx);
+  const y1 = py(L, hit.gy);
+  g.save();
+  g.globalAlpha = alpha;
+  g.lineCap = 'round';
+  const line = (ax: number, ay: number, bx: number, by: number, w: number) => {
+    g.beginPath();
+    g.moveTo(ax, ay);
+    g.lineTo(bx, by);
+    g.strokeStyle = 'rgba(31,37,68,0.35)';
+    g.lineWidth = w + 2.5;
+    g.stroke();
+    g.strokeStyle = '#fff';
+    g.lineWidth = w;
+    g.stroke();
+  };
+  const ux = Math.cos(angle);
+  const uy = Math.sin(angle);
+  line(x0 + ux * r, y0 + uy * r, x1, y1, 2);
+  g.beginPath();
+  g.arc(x1, y1, r, 0, Math.PI * 2);
+  g.strokeStyle = 'rgba(31,37,68,0.35)';
+  g.lineWidth = 4.5;
+  g.stroke();
+  g.strokeStyle = '#fff';
+  g.lineWidth = 2;
+  g.stroke();
+  if (hit.hitId !== null) {
+    const ol = 34 * L.sc * 0.5;
+    const ocx = x1 + hit.ox * 2 * r;
+    const ocy = y1 + hit.oy * 2 * r;
+    line(ocx + hit.ox * r, ocy + hit.oy * r, ocx + hit.ox * (r + ol), ocy + hit.oy * (r + ol), 2);
+    if (hit.cueKeep > 0.08) {
+      const cl = 22 * L.sc * 0.5 * hit.cueKeep + 6;
+      line(x1 + hit.cx * r, y1 + hit.cy * r, x1 + hit.cx * (r + cl), y1 + hit.cy * (r + cl), 1.6);
+    }
+  } else {
+    // short rebound hint off the rail
+    const rx = ux * 0;
+    void rx;
+  }
+  g.restore();
+}
+
+export function drawCue(g: CanvasRenderingContext2D, L: Layout, cue: { x: number; y: number }, angle: number, gapPx: number, alpha: number) {
+  const x = px(L, cue.x);
+  const y = py(L, cue.y);
+  const ux = -Math.cos(angle);
+  const uy = -Math.sin(angle);
+  const nx = -uy;
+  const ny = ux;
+  const len = 82 * L.sc;
+  const w0 = 2.4;
+  const w1 = 5.2;
+  const sx = x + ux * gapPx;
+  const sy = y + uy * gapPx;
+  const ex = sx + ux * len;
+  const ey = sy + uy * len;
+  const poly = (t0: number, t1: number, fill: string) => {
+    const a = w0 + (w1 - w0) * t0;
+    const b = w0 + (w1 - w0) * t1;
+    const ax = sx + ux * len * t0;
+    const ay = sy + uy * len * t0;
+    const bx = sx + ux * len * t1;
+    const by = sy + uy * len * t1;
+    g.beginPath();
+    g.moveTo(ax + nx * a, ay + ny * a);
+    g.lineTo(bx + nx * b, by + ny * b);
+    g.lineTo(bx - nx * b, by - ny * b);
+    g.lineTo(ax - nx * a, ay - ny * a);
+    g.closePath();
+    g.fillStyle = fill;
+    g.fill();
+  };
+  g.save();
+  g.globalAlpha = alpha;
+  g.lineJoin = 'round';
+  // outline pass
+  g.beginPath();
+  g.moveTo(sx + nx * w0, sy + ny * w0);
+  g.lineTo(ex + nx * w1, ey + ny * w1);
+  g.lineTo(ex - nx * w1, ey - ny * w1);
+  g.lineTo(sx - nx * w0, sy - ny * w0);
+  g.closePath();
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
+  poly(0, 1, C.sand);
+  poly(0.62, 1, C.coral);
+  poly(0.6, 0.63, INK);
+  poly(0, 0.035, C.sky);
+  poly(0.035, 0.07, '#fff');
+  g.restore();
+}
+
+export function drawGroupPill(g: CanvasRenderingContext2D, x: number, y: number, group: Group, phaseEight: boolean) {
+  const label = phaseEight ? 'The 8' : group === 'solids' ? 'Solids' : 'Stripes';
+  const w = 98;
+  const h = 30;
+  g.fillStyle = INK;
+  roundRect(g, x, y + 3, w, h, 15);
+  g.fill();
+  roundRect(g, x, y, w, h, 15);
+  g.fillStyle = '#fff';
+  g.fill();
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
+  const icon = phaseEight ? 8 : group === 'solids' ? 3 : 11;
+  drawBall(g, x + 17, y + h / 2, 10, icon, 1);
+  g.fillStyle = INK;
+  g.font = `700 14px ${theme.font.display}`;
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.fillText(label, x + 33, y + h / 2 + 1);
+}
+
+export function drawTray(g: CanvasRenderingContext2D, L: Layout, own: number[], remaining: number[], eight: 'none' | 'cleared' | 'missed' | 'early', phaseEight: boolean, pop: Record<number, number>) {
+  const r = 11;
+  const gap = 5;
+  const ids = [...own, 8];
+  const total = ids.length * (2 * r + gap) - gap;
+  let x = L.W / 2 - total / 2 + r;
+  const y = L.trayY;
+  g.fillStyle = INK;
+  roundRect(g, x - r - 10, y - r - 7 + 3, total + 20, 2 * r + 14, r + 7);
+  g.fill();
+  roundRect(g, x - r - 10, y - r - 7, total + 20, 2 * r + 14, r + 7);
+  g.fillStyle = '#fff';
+  g.fill();
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
+  for (const id of ids) {
+    const down = id === 8 ? eight === 'cleared' : !remaining.includes(id);
+    const p = pop[id] ?? 0;
+    const rr = r * (1 + p * 0.35);
+    if (down) drawBall(g, x, y, rr, id, 1);
+    else {
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fillStyle = id === 8 && !phaseEight ? 'rgba(31,37,68,0.06)' : 'rgba(31,37,68,0.10)';
+      g.fill();
+      g.setLineDash([3, 3]);
+      g.lineWidth = 1.6;
+      g.strokeStyle = id === 8 && phaseEight ? C.coral : 'rgba(31,37,68,0.4)';
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = 'rgba(31,37,68,0.35)';
+      g.font = `700 ${r * 0.9}px ${theme.font.display}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(String(id), x, y + 1);
+    }
+    x += 2 * r + gap;
+  }
+}
+
+export function drawSlider(g: CanvasRenderingContext2D, L: Layout, power: number, enabled: boolean, active: boolean, t: number) {
+  const s = L.slider;
+  const len = s.y1 - s.y0;
+  g.save();
+  g.globalAlpha = enabled ? 1 : 0.35;
+  // track
+  g.fillStyle = INK;
+  roundRect(g, s.x - s.w / 2, s.y0 - 14 + 3, s.w, len + 70, s.w / 2);
+  g.fill();
+  roundRect(g, s.x - s.w / 2, s.y0 - 14, s.w, len + 70, s.w / 2);
+  g.fillStyle = '#fff';
+  g.fill();
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
+  // power fill from the top
+  const ky = s.y0 + power * len;
+  if (power > 0.01) {
+    roundRect(g, s.x - 5, s.y0 - 6, 10, ky - s.y0 + 6, 5);
+    const grad = g.createLinearGradient(0, s.y0, 0, s.y1);
+    grad.addColorStop(0, C.sun);
+    grad.addColorStop(1, C.coral);
+    g.fillStyle = grad;
+    g.fill();
+  }
+  // ticks
+  g.strokeStyle = 'rgba(31,37,68,0.3)';
+  g.lineWidth = 1.5;
+  for (let i = 0; i <= 10; i++) {
+    const yy = s.y0 + (len * i) / 10;
+    g.beginPath();
+    g.moveTo(s.x + 7, yy);
+    g.lineTo(s.x + (i % 5 === 0 ? 12 : 10), yy);
+    g.stroke();
+  }
+  // cue handle
+  const bob = enabled && !active && power === 0 ? Math.sin(t * 4) * 2 : 0;
+  g.beginPath();
+  g.arc(s.x, ky + bob, 11, 0, Math.PI * 2);
+  g.fillStyle = C.coral;
+  g.fill();
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
+  g.fillStyle = '#fff';
+  g.beginPath();
+  g.moveTo(s.x - 4.5, ky + bob - 2);
+  g.lineTo(s.x + 4.5, ky + bob - 2);
+  g.lineTo(s.x, ky + bob + 4);
+  g.closePath();
+  g.fill();
+  g.fillStyle = INK;
+  g.font = `700 10px ${theme.font.display}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('POWER', s.x, s.y1 + 42);
+  g.restore();
+}
+
+export function drawSpinButton(g: CanvasRenderingContext2D, L: Layout, spin: { x: number; y: number }, enabled: boolean) {
+  const { x, y, r } = L.spin;
+  g.save();
+  g.globalAlpha = enabled ? 1 : 0.4;
+  g.fillStyle = INK;
+  g.beginPath();
+  g.arc(x, y + 3, r + 1, 0, Math.PI * 2);
+  g.fill();
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fillStyle = '#fff';
+  g.fill();
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
+  g.beginPath();
+  g.arc(x + spin.x * r * 0.62, y - spin.y * r * 0.62, 4.6, 0, Math.PI * 2);
+  g.fillStyle = C.danger;
+  g.fill();
+  g.lineWidth = 1.5;
+  g.stroke();
+  g.fillStyle = INK;
+  g.font = `700 10px ${theme.font.display}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('SPIN', x, y + r + 14);
+  g.restore();
+}
+
+export interface SpinModalRect {
+  cx: number;
+  cy: number;
+  r: number;
+  done: { x: number; y: number; w: number; h: number };
+  reset: { x: number; y: number; w: number; h: number };
+}
+
+export function spinModalRect(W: number, H: number): SpinModalRect {
+  const r = Math.min(110, W * 0.28);
+  const cx = W / 2;
+  const cy = H * 0.4;
+  return {
+    cx, cy, r,
+    done: { x: cx + 6, y: cy + r + 28, w: 90, h: 40 },
+    reset: { x: cx - 96, y: cy + r + 28, w: 90, h: 40 },
+  };
+}
+
+export function drawSpinModal(g: CanvasRenderingContext2D, W: number, H: number, spin: { x: number; y: number }) {
+  const m = spinModalRect(W, H);
+  g.fillStyle = 'rgba(31,37,68,0.55)';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = INK;
+  g.beginPath();
+  g.arc(m.cx, m.cy + 4, m.r + 2, 0, Math.PI * 2);
+  g.fill();
+  g.beginPath();
+  g.arc(m.cx, m.cy, m.r, 0, Math.PI * 2);
+  g.fillStyle = '#fff';
+  g.fill();
+  g.lineWidth = 3;
+  g.strokeStyle = INK;
+  g.stroke();
+  g.strokeStyle = 'rgba(31,37,68,0.18)';
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(m.cx - m.r, m.cy);
+  g.lineTo(m.cx + m.r, m.cy);
+  g.moveTo(m.cx, m.cy - m.r);
+  g.lineTo(m.cx, m.cy + m.r);
+  g.stroke();
+  g.beginPath();
+  g.arc(m.cx, m.cy, m.r * 0.5, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = C.inkSoft;
+  g.font = `700 12px ${theme.font.display}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('TOP', m.cx, m.cy - m.r + 14);
+  g.fillText('BACK', m.cx, m.cy + m.r - 14);
+  g.fillText('L', m.cx - m.r + 12, m.cy);
+  g.fillText('R', m.cx + m.r - 12, m.cy);
+  g.beginPath();
+  g.arc(m.cx + spin.x * m.r * 0.86, m.cy - spin.y * m.r * 0.86, 11, 0, Math.PI * 2);
+  g.fillStyle = C.danger;
+  g.fill();
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
+  g.fillStyle = '#fff';
+  g.font = `700 15px ${theme.font.display}`;
+  g.fillText('Drag the dot to set spin', m.cx, m.cy - m.r - 22);
+  const btn = (b: { x: number; y: number; w: number; h: number }, label: string, fill: string, txt: string) => {
+    g.fillStyle = INK;
+    roundRect(g, b.x, b.y + 4, b.w, b.h, 14);
+    g.fill();
+    roundRect(g, b.x, b.y, b.w, b.h, 14);
+    g.fillStyle = fill;
+    g.fill();
+    g.lineWidth = 2.5;
+    g.strokeStyle = INK;
+    g.stroke();
+    g.fillStyle = txt;
+    g.font = `700 16px ${theme.font.display}`;
+    g.fillText(label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+  };
+  btn(m.reset, 'Center', '#fff', INK);
+  btn(m.done, 'Done', C.coral, '#fff');
+}
+
+export function drawBanner(g: CanvasRenderingContext2D, W: number, Y: number, text: string, age: number, tone: 'good' | 'bad' | 'info', life: number) {
+  const pop = Math.min(1, age / 0.18);
+  const ease = 1 - Math.pow(1 - pop, 3);
+  const fade = Math.min(1, Math.max(0, (life - age) / 0.25));
+  const s = 0.6 + 0.4 * ease + (age < 0.18 ? 0 : Math.max(0, 0.06 - (age - 0.18) * 0.2));
+  g.save();
+  g.translate(W / 2, Y);
+  g.scale(s, s);
+  g.globalAlpha = fade * ease;
+  g.font = `700 30px ${theme.font.display}`;
+  const w = g.measureText(text).width + 44;
+  const h = 52;
+  const fill = tone === 'good' ? C.teal : tone === 'bad' ? C.danger : C.sun;
+  g.fillStyle = INK;
+  roundRect(g, -w / 2, -h / 2 + 5, w, h, 18);
+  g.fill();
+  roundRect(g, -w / 2, -h / 2, w, h, 18);
+  g.fillStyle = fill;
+  g.fill();
+  g.lineWidth = 3;
+  g.strokeStyle = INK;
+  g.stroke();
+  g.fillStyle = tone === 'info' ? INK : '#fff';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 0, 2);
+  g.restore();
+}
+
+export function drawPrompt(g: CanvasRenderingContext2D, x: number, y: number, text: string, t: number) {
+  g.save();
+  g.font = `700 14px ${theme.font.display}`;
+  const w = g.measureText(text).width + 26;
+  const h = 30;
+  const pulse = 1 + Math.sin(t * 5) * 0.03;
+  g.translate(x, y + h / 2);
+  g.scale(pulse, pulse);
+  g.fillStyle = INK;
+  roundRect(g, -w / 2, -h / 2 + 3, w, h, 15);
+  g.fill();
+  roundRect(g, -w / 2, -h / 2, w, h, 15);
+  g.fillStyle = C.coral;
+  g.fill();
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
+  g.fillStyle = '#fff';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 0, 1);
+  g.restore();
+}
