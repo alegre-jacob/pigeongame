@@ -53,9 +53,10 @@ export function targetCam(h: Hole, W: number, H: number, fx: number, fy: number,
   };
 }
 
-export function stepCam(cam: Cam, t: Cam, dt: number): Cam {
-  const fs = 1 - Math.exp(-K_SCALE * dt);
-  const fp = 1 - Math.exp(-K_POS * dt);
+/** kMul speeds the easing up (the map button uses it for a ~0.35s transition). */
+export function stepCam(cam: Cam, t: Cam, dt: number, kMul = 1): Cam {
+  const fs = 1 - Math.exp(-K_SCALE * kMul * dt);
+  const fp = 1 - Math.exp(-K_POS * kMul * dt);
   return { s: cam.s * Math.pow(t.s / cam.s, fs), cx: cam.cx + (t.cx - cam.cx) * fp, cy: cam.cy + (t.cy - cam.cy) * fp };
 }
 

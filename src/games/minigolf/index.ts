@@ -11,6 +11,8 @@ import {
   drawBanner,
   drawHint,
   drawHole,
+  drawMapButton,
+  mapButtonRect,
   drawPowerBar,
   type Fx,
   type Particle,
@@ -43,15 +45,23 @@ const game: GameModule = {
     let banner = { text: '', sub: '', tone: 'good' as 'good' | 'bad' };
     let acc = 0;
     let introT = 0;
+    let overview = false;
+    let toggleAge = 1;
+    let btnPress = false;
     let restAge = 0;
     let cam: Cam = targetCam(hole, stage.width, stage.height, hole.tee.x, hole.tee.y, 1);
     let sfxCooldown = 0;
     let hintAlpha = 1;
     let everShot = false;
-    const fx: Fx = { time: 0, pop: [], gearPop: [], sink: null, particles: [], aim: null };
+    const fx: Fx = { time: 0, pop: [], gearPop: [], gearSpin: [], gearSpinV: [], sink: null, particles: [], aim: null };
     const drag = { active: false, sx: 0, sy: 0, cx: 0, cy: 0 };
 
     let powerStep = 0;
+    const btnVisible = () => introT >= INTRO_S && phase === 'play' && !world.moving && !world.sunk && !shotInFlight;
+    const hitBtn = (px: number, py: number) => {
+      const b = mapButtonRect(stage.width);
+      return px >= b.x - 4 && px <= b.x + b.s + 4 && py >= b.y - 4 && py <= b.y + b.s + 4;
+    };
     const dragPower = () => Math.min(1, Math.hypot(drag.cx - drag.sx, drag.cy - drag.sy) / DRAG_MAX_PX);
 
     const pushHud = () => ctx.onHud({ score: strokesText(strokes), status: `Par ${hole.par}` });
@@ -128,6 +138,7 @@ const game: GameModule = {
           }
         } else if (e.type === 'gear') {
           fx.gearPop[e.index] = 1;
+          fx.gearSpinV[e.index] = (fx.gearSpinV[e.index] ?? 0) + 9 * Math.sign(world.hole.gears[e.index].period);
           sfx.hit();
           haptic(20);
           sfxCooldown = fx.time + 0.07;
@@ -149,7 +160,15 @@ const game: GameModule = {
 
     const detach = attachDrag(el, {
       onDown: (p) => {
+        if (btnVisible() && hitBtn(p.x, p.y)) {
+          btnPress = true;
+          return;
+        }
         if (!canAim()) return;
+        if (overview) {
+          overview = false;
+          toggleAge = 0;
+        }
         drag.active = true;
         drag.sx = drag.cx = p.x;
         drag.sy = drag.cy = p.y;
@@ -168,6 +187,14 @@ const game: GameModule = {
         }
       },
       onUp: (p) => {
+        if (btnPress) {
+          btnPress = false;
+          if (btnVisible() && hitBtn(p.x, p.y)) {
+            overview = !overview;
+            toggleAge = 0;
+          }
+          return;
+        }
         if (!drag.active) return;
         drag.active = false;
         drag.cx = p.x;
@@ -186,6 +213,7 @@ const game: GameModule = {
         pushHud();
       },
       onCancel: () => {
+        btnPress = false;
         drag.active = false;
       },
     });
@@ -209,6 +237,10 @@ const game: GameModule = {
       handleEvents(fx.time);
 
       // anims
+      for (let i = 0; i < fx.gearSpinV.length; i++) {
+        fx.gearSpin[i] = (fx.gearSpin[i] ?? 0) + fx.gearSpinV[i] * dt;
+        fx.gearSpinV[i] *= Math.exp(-2.5 * dt);
+      }
       for (let i = 0; i < fx.gearPop.length; i++) if (fx.gearPop[i] > 0) fx.gearPop[i] = Math.max(0, fx.gearPop[i] - dt * 4);
       for (let i = 0; i < fx.pop.length; i++) if (fx.pop[i] > 0) fx.pop[i] = Math.max(0, fx.pop[i] - dt * 5);
       for (const p of fx.particles) {
@@ -260,13 +292,20 @@ const game: GameModule = {
         fxp = hole.cup.x;
         fyp = hole.cup.y;
       } else if (drag.active && canAim()) z = dragPower();
+      else if (overview && !world.moving && !shotInFlight) z = 1;
       else if (world.moving || shotInFlight) z = ROLL_Z;
       else if (restAge < SETTLE_DELAY) z = ROLL_Z;
-      cam = stepCam(cam, targetCam(hole, W, H, fxp, fyp, z), dt);
+      if (overview && (world.moving || shotInFlight)) {
+        overview = false;
+        toggleAge = 0;
+      }
+      toggleAge += dt;
+      cam = stepCam(cam, targetCam(hole, W, H, fxp, fyp, z), dt, toggleAge < 0.4 ? 2.6 : 1);
 
       // draw
       drawBackground(g, W, H);
       drawHole(g, world, cam, W, H, fx);
+      if (btnVisible() && !drag.active) drawMapButton(g, W, overview, btnPress);
       if (fx.aim) drawPowerBar(g, W, H, fx.aim.power);
       else if (phase === 'play' && introT >= INTRO_S) drawHint(g, W, H, 'Drag back anywhere to aim, release to putt', hintAlpha);
       if (phase === 'banner' || phase === 'done') drawBanner(g, W, H, banner.text, banner.sub, phaseT, banner.tone);

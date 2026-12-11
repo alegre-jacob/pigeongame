@@ -27,6 +27,9 @@ export interface Fx {
   time: number;
   /** Per-gear pulse 0..1. */
   gearPop: number[];
+  /** Extra spin angle (rad) and angular velocity (rad/s) added when a gear is hit. */
+  gearSpin: number[];
+  gearSpinV: number[];
   /** Per-bumper squash animation 0..1 (indexed like hole.bumpers). */
   pop: number[];
   /** 0..1 progress of the ball dropping into the cup, or null. */
@@ -164,6 +167,19 @@ function drawGear(g: CanvasRenderingContext2D, x0: number, y0: number, r0: numbe
   g.beginPath();
   g.arc(0, 0, r * 0.72, 0, Math.PI * 2);
   g.stroke();
+  // teeth around the rim and a bright marker dot: both make the spin obvious
+  g.fillStyle = C.ink;
+  const teeth = 12;
+  for (let i = 0; i < teeth; i++) {
+    g.save();
+    g.rotate((i * 2 * Math.PI) / teeth);
+    g.fillRect(r * 0.84, -r * 0.07, r * 0.2, r * 0.14);
+    g.restore();
+  }
+  g.beginPath();
+  g.arc(r * 0.5, 0, Math.max(3, r * 0.1), 0, Math.PI * 2);
+  g.fillStyle = C.coral;
+  g.fill();
   g.restore();
   g.beginPath();
   g.arc(x, y, r, 0, Math.PI * 2);
@@ -313,7 +329,7 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, cam: Cam, W: num
   }
 
   // gears
-  h.gears.forEach((gr, i) => drawGear(g, gr.x, gr.y, gr.r, gearAngle(gr.period, gr.phase, w.time), fx.gearPop[i] ?? 0));
+  h.gears.forEach((gr, i) => drawGear(g, gr.x, gr.y, gr.r, gearAngle(gr.period, gr.phase, w.time) + (fx.gearSpin[i] ?? 0), fx.gearPop[i] ?? 0));
 
   // flag
   const wave = Math.sin(fx.time * 5) * 2;
@@ -467,4 +483,46 @@ export function drawHint(g: CanvasRenderingContext2D, W: number, H: number, text
   g.fillStyle = C.inkSoft;
   g.fillText(text, W / 2, H - 16);
   g.restore();
+}
+
+/** Map / zoom-out button, top-right. Touch target is 48px. */
+export const MAP_BTN = 48;
+export function mapButtonRect(W: number) {
+  return { x: W - MAP_BTN - 12, y: 12, s: MAP_BTN };
+}
+export function drawMapButton(g: CanvasRenderingContext2D, W: number, active: boolean, pressed: boolean) {
+  const { x, y, s } = mapButtonRect(W);
+  const dy = pressed ? 3 : 0;
+  g.fillStyle = C.ink;
+  roundRect(g, x, y + 4, s, s, 14);
+  g.fill();
+  roundRect(g, x, y + dy, s, s, 14);
+  g.fillStyle = active ? C.sun : '#fff';
+  g.fill();
+  g.lineWidth = 3;
+  g.strokeStyle = C.ink;
+  g.stroke();
+  // magnifier: lens + handle, with a minus (zoom out) or plus (back in)
+  const cx = x + s * 0.44;
+  const cy = y + dy + s * 0.44;
+  const lr = s * 0.2;
+  g.lineCap = 'round';
+  g.strokeStyle = C.ink;
+  g.lineWidth = 4;
+  g.beginPath();
+  g.arc(cx, cy, lr, 0, Math.PI * 2);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(cx + lr * 0.72, cy + lr * 0.72);
+  g.lineTo(x + s * 0.8, y + dy + s * 0.8);
+  g.stroke();
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(cx - lr * 0.5, cy);
+  g.lineTo(cx + lr * 0.5, cy);
+  if (active) {
+    g.moveTo(cx, cy - lr * 0.5);
+    g.lineTo(cx, cy + lr * 0.5);
+  }
+  g.stroke();
 }
