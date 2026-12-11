@@ -10,9 +10,10 @@ import {
   flightTime,
   genConditions,
   impactPoint,
-  LANDED_SECS,
+  CUT_FLASH_SECS,
+  HOLD_SECS,
   aimTarget,
-  cameraZoom,
+  reloadSlide,
   holdState,
   springStep,
   releaseOutcome,
@@ -62,6 +63,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let impact: Vec = { x: 0, y: 0 };
   let landSfx = false;
   let bowSlide = 0;
+  let reloadT = 99; // seconds since the hard cut (drives the reload bow flourish)
+  let cutT = 99;
 
   const setPhase = (p: Phase) => {
     phase = p;
@@ -145,10 +148,13 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       }
       startEnd();
       windChanged(leaving);
+      cutT = 0;
       return;
     }
     resetAim();
     windChanged(leaving);
+    cutT = 0;
+    reloadT = 0;
     setPhase('ready');
     pushHud();
   };
@@ -200,7 +206,11 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   // ---- loop ----
   const stop = startLoop((dt) => {
     time += dt;
-    bowSlide = Math.max(0, Math.min(1, bowSlide + (phase === 'drawing' ? dt : -dt * 1.5) / 0.3));
+    reloadT += dt;
+    cutT += dt;
+    if (phase === 'ready') bowSlide = reloadSlide(reloadT);
+    else if (phase === 'drawing') bowSlide = Math.max(0, bowSlide - dt / 0.12); // pressing during the flourish slides it out fast
+    else bowSlide = 0;
     phaseT += dt;
     const e = ends[endIdx];
     const w = stage.width;
@@ -213,6 +223,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
 
     if (phase === 'banner') {
       if (phaseT >= BANNER_SECS) {
+        reloadT = 0;
         setPhase('ready');
         pushHud();
       }
@@ -238,7 +249,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         else if (sc.ring >= 6) sfx.good();
         else sfx.bad();
       }
-      if (phaseT >= LANDED_SECS) advance();
+      if (phaseT >= HOLD_SECS) advance();
     }
 
     const view: View = {
@@ -246,8 +257,9 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       h,
       t: time,
       particles,
-      zoom: phase === 'landed' ? cameraZoom(phaseT) : 0,
+      camP: phase === 'flying' ? Math.min(1, phaseT / flightDur) : phase === 'landed' ? 1 : 0,
       bowSlide,
+      cutFlash: Math.max(0, 1 - cutT / CUT_FLASH_SECS),
       end: ends[endIdx],
       wind: curWind(),
       prevWind,

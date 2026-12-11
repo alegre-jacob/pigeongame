@@ -208,55 +208,86 @@ export function perfectAim(distance: number, wind: Wind): Vec {
   return { x: -w.x, y: -w.y };
 }
 
-/** Flight time in seconds: ~0.54 at 30m up to ~0.65 at 70m (clamped 0.5-0.7). */
+/** Flight time in seconds: ~0.62 at 30m up to ~0.78 at 70m (clamped 0.6-0.8). */
 export function flightTime(distance: number): number {
-  return Math.max(0.5, Math.min(0.7, 0.45 + distance / 350));
+  return Math.max(0.6, Math.min(0.8, 0.5 + distance / 250));
 }
 
-// ---- shot camera: flight (far view) -> zoom in -> hold -> zoom out -> ready --------
-export const ZOOM_IN_SECS = 0.35;
-export const ZOOM_HOLD_SECS = 1.0;
-export const ZOOM_OUT_SECS = 0.35;
-/** Total time between impact and the next arrow being ready. */
-export const LANDED_SECS = ZOOM_IN_SECS + ZOOM_HOLD_SECS + ZOOM_OUT_SECS;
-/** Face width fraction of the screen in the close-up. */
+// ---- shot camera: dolly forward with the arrow -> hold on the face -> hard cut ------
+/** Hold on the close-up after impact. */
+export const HOLD_SECS = 1.6;
+/** Quick fade/flash on the hard cut back to the far view. */
+export const CUT_FLASH_SECS = 0.12;
+/** Face width fraction of the screen at the close-up. */
 export const CLOSEUP_WIDTH_FRAC = 0.88;
 /** Close-up never makes the face taller than this fraction of the screen height (wide desktops). */
 export const CLOSEUP_HEIGHT_FRAC = 0.8;
+/** Background (sky, hills) grows by scale^BG_PARALLAX relative to the foreground. */
+export const BG_PARALLAX = 0.15;
 
-export type ShotStage = 'flight' | 'zoomIn' | 'hold' | 'zoomOut' | 'done';
-/** Stage `t` seconds after release, for a flight of `flightDur` seconds. */
+export type ShotStage = 'flight' | 'hold' | 'done';
+/** Stage `t` seconds after release, for a flight of `flightDur` seconds. After 'done' the view hard-cuts to far. */
 export function shotStage(t: number, flightDur: number): ShotStage {
   if (t < flightDur) return 'flight';
-  const u = t - flightDur;
-  if (u < ZOOM_IN_SECS) return 'zoomIn';
-  if (u < ZOOM_IN_SECS + ZOOM_HOLD_SECS) return 'hold';
-  if (u < LANDED_SECS) return 'zoomOut';
+  if (t < flightDur + HOLD_SECS) return 'hold';
   return 'done';
 }
-/** Camera zoom amount 0 (far view) .. 1 (close-up), `u` seconds after impact. */
-export function cameraZoom(u: number): number {
-  if (u <= 0) return 0;
-  if (u < ZOOM_IN_SECS) {
-    const k = u / ZOOM_IN_SECS;
-    return 1 - Math.pow(1 - k, 3); // ease-out
-  }
-  if (u < ZOOM_IN_SECS + ZOOM_HOLD_SECS) return 1;
-  const k = (u - ZOOM_IN_SECS - ZOOM_HOLD_SECS) / ZOOM_OUT_SECS;
-  if (k >= 1) return 0;
-  return 1 - k * k * (3 - 2 * k); // smoothstep out
+
+/** Foreground scale at which the face fills ~88% of the width (or 80% of the height on wide canvases). */
+export function closeScale(R: number, w: number, h: number): number {
+  return Math.min(CLOSEUP_WIDTH_FRAC * w, CLOSEUP_HEIGHT_FRAC * h) / (2 * R);
+}
+/** Mild ease-in-out of the camera's travel down the range, p in 0..1. */
+export function dollyEase(p: number): number {
+  const c = Math.max(0, Math.min(1, p));
+  return 0.5 * c + 0.5 * c * c * (3 - 2 * c);
 }
 /**
- * Camera matrix mapping scene (x,y) -> screen (a*x + e, a*y + f): a uniform scale about the
- * target centre, blending the centre toward the screen's upper-middle at full zoom.
- * zoom = 0 is the identity.
+ * Apparent target scale as the camera travels toward it: D / (D - travel(p)),
+ * with travel chosen so scale(1) === closeS. Slow growth first, fast at the end (1/d).
  */
-export function cameraMatrix(zoom: number, R: number, cx: number, cy: number, w: number, h: number) {
-  const full = Math.min(CLOSEUP_WIDTH_FRAC * w, CLOSEUP_HEIGHT_FRAC * h) / (2 * R);
-  const a = 1 + (full - 1) * zoom;
-  const px = cx + (w / 2 - cx) * zoom;
-  const py = cy + (h * 0.42 - cy) * zoom;
-  return { a, e: px - a * cx, f: py - a * cy };
+export function dollyScale(p: number, distance: number, closeS: number): number {
+  const travel = distance * (1 - 1 / closeS) * dollyEase(p);
+  return distance / (distance - travel);
+}
+/** 0 (far view) .. 1 (close-up) fraction of the dolly, for fading overlays. */
+export function dollyFraction(p: number, distance: number, closeS: number): number {
+  return closeS <= 1 ? 0 : Math.max(0, Math.min(1, (dollyScale(p, distance, closeS) - 1) / (closeS - 1)));
+}
+export interface Affine {
+  a: number;
+  e: number;
+  f: number;
+}
+/**
+ * Flight-driven camera. `main` (ground, target, flag) scales about the target centre and
+ * slides the target toward the screen's upper-middle; `bg` (sky, hills) scales by main^0.15
+ * about the horizon centre. p = 0 gives the identity for both.
+ */
+export function cameraTransforms(p: number, distance: number, R: number, cx: number, cy: number, hy: number, w: number, h: number) {
+  const closeS = closeScale(R, w, h);
+  const s = dollyScale(p, distance, closeS);
+  const frac = dollyFraction(p, distance, closeS);
+  const px = cx + (w / 2 - cx) * frac;
+  const py = cy + (h * 0.42 - cy) * frac;
+  const main: Affine = { a: s, e: px - s * cx, f: py - s * cy };
+  const bs = Math.pow(s, BG_PARALLAX);
+  const bg: Affine = { a: bs, e: (w / 2) * (1 - bs), f: hy * (1 - bs) };
+  return { main, bg, closeS };
+}
+
+// ---- reload flourish (bow slides in from the right after the hard cut) ---------------
+export const RELOAD_IN = 0.22;
+export const RELOAD_HOLD = 0.25;
+export const RELOAD_OUT = 0.23;
+export const RELOAD_SECS = RELOAD_IN + RELOAD_HOLD + RELOAD_OUT;
+/** 0 -> 1 -> 0 over ~0.7s, `u` seconds after the cut. Starts and ends at 0. */
+export function reloadSlide(u: number): number {
+  if (u <= 0 || u >= RELOAD_SECS) return 0;
+  if (u < RELOAD_IN) return 1 - Math.pow(1 - u / RELOAD_IN, 3);
+  if (u < RELOAD_IN + RELOAD_HOLD) return 1;
+  const k = (u - RELOAD_IN - RELOAD_HOLD) / RELOAD_OUT;
+  return 1 - k * k * (3 - 2 * k);
 }
 
 export type WindTier = 'low' | 'mid' | 'high';

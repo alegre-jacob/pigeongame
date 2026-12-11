@@ -7,14 +7,17 @@ import {
   START_MAX,
   START_MIN,
   AIM_GAIN,
-  CLOSEUP_WIDTH_FRAC,
-  LANDED_SECS,
-  ZOOM_HOLD_SECS,
-  ZOOM_IN_SECS,
-  ZOOM_OUT_SECS,
+  BG_PARALLAX,
+  CUT_FLASH_SECS,
+  HOLD_SECS,
+  RELOAD_SECS,
+  closeScale,
+  dollyEase,
+  dollyFraction,
+  dollyScale,
+  reloadSlide,
   aimElapsed,
-  cameraMatrix,
-  cameraZoom,
+  cameraTransforms,
   shotStage,
   windTier,
   RING_AT,
@@ -155,10 +158,10 @@ describe('hold timing', () => {
     };
     expect(peak(1)).toBeGreaterThan(peak(0) * 3);
   });
-  it('flight time stays within 0.5-0.7s', () => {
+  it('flight time stays within 0.6-0.8s', () => {
     for (const d of [25, 30, 50, 75]) {
-      expect(flightTime(d)).toBeGreaterThanOrEqual(0.5);
-      expect(flightTime(d)).toBeLessThanOrEqual(0.7);
+      expect(flightTime(d)).toBeGreaterThanOrEqual(0.6);
+      expect(flightTime(d)).toBeLessThanOrEqual(0.8);
     }
   });
 });
@@ -252,50 +255,93 @@ describe('ballistics', () => {
   });
 });
 
-describe('camera', () => {
+describe('dolly camera', () => {
   const w = 390;
-  const h = 760;
-  const L = layout(w, h, 70);
-  it('far view is the identity transform', () => {
-    expect(cameraMatrix(0, L.R, L.cx, L.cy, w, h)).toEqual({ a: 1, e: 0, f: 0 });
+  const h = 844;
+  const D = 50;
+  const L = layout(w, h, D);
+  const T = (p: number) => cameraTransforms(p, D, L.R, L.cx, L.cy, L.hy, w, h);
+  it('far view (p=0) is the identity for both layers', () => {
+    expect(T(0).main).toEqual({ a: 1, e: 0, f: 0 });
+    expect(T(0).bg).toEqual({ a: 1, e: 0, f: 0 });
   });
-  it('close-up makes the face ~85-90% of the screen width and centres it on screen', () => {
+  it('arrives at the close-up exactly at impact (p=1): face ~85-90% of the width, centred', () => {
     for (const d of [30, 50, 70]) {
       const l = layout(w, h, d);
-      const m = cameraMatrix(1, l.R, l.cx, l.cy, w, h);
+      const m = cameraTransforms(1, d, l.R, l.cx, l.cy, l.hy, w, h).main;
       const frac = (2 * l.R * m.a) / w;
       expect(frac).toBeGreaterThanOrEqual(0.85);
       expect(frac).toBeLessThanOrEqual(0.9);
-      expect(frac).toBeCloseTo(CLOSEUP_WIDTH_FRAC, 6);
+      expect(m.a).toBeCloseTo(closeScale(l.R, w, h), 8);
       expect(m.a * l.cx + m.e).toBeCloseTo(w / 2, 6);
     }
   });
-  it('wide desktops never zoom the face taller than the screen', () => {
+  it('perspective: scale = D/(D-travel), grows slowly at first then fast', () => {
+    const cs = closeScale(L.R, w, h);
+    expect(dollyScale(0, D, cs)).toBe(1);
+    expect(dollyScale(1, D, cs)).toBeCloseTo(cs, 10);
+    let prev = 1;
+    for (let p = 0.05; p <= 1.0001; p += 0.05) {
+      const s = dollyScale(p, D, cs);
+      expect(s).toBeGreaterThan(prev);
+      prev = s;
+    }
+    const early = dollyScale(0.5, D, cs) - 1;
+    const late = cs - dollyScale(0.5, D, cs);
+    expect(late).toBeGreaterThan(early * 2);
+    expect(dollyEase(0)).toBe(0);
+    expect(dollyEase(1)).toBe(1);
+  });
+  it('background grows much less than the foreground (parallax)', () => {
+    for (const p of [0.3, 0.6, 1]) {
+      const t = T(p);
+      expect(t.bg.a).toBeCloseTo(Math.pow(t.main.a, BG_PARALLAX), 10);
+      expect(t.bg.a - 1).toBeLessThan((t.main.a - 1) * 0.3);
+    }
+  });
+  it('dolly fraction runs 0 -> 1 monotonically (used to fade the wind pill)', () => {
+    const cs = closeScale(L.R, w, h);
+    expect(dollyFraction(0, D, cs)).toBe(0);
+    expect(dollyFraction(1, D, cs)).toBeCloseTo(1, 10);
+    expect(dollyFraction(0.5, D, cs)).toBeLessThan(0.5);
+  });
+  it('wide desktops never zoom the face taller than 80% of the screen', () => {
     const l = layout(1483, 812, 30);
-    const m = cameraMatrix(1, l.R, l.cx, l.cy, 1483, 812);
+    const m = cameraTransforms(1, 30, l.R, l.cx, l.cy, l.hy, 1483, 812).main;
     expect(2 * l.R * m.a).toBeLessThanOrEqual(812 * 0.81);
   });
-  it('zoom curve: eases in over 0.35s, holds 1.0s, eases out over 0.35s', () => {
-    expect(cameraZoom(0)).toBe(0);
-    expect(cameraZoom(ZOOM_IN_SECS / 2)).toBeGreaterThan(0.5); // ease-out is front-loaded
-    expect(cameraZoom(ZOOM_IN_SECS)).toBe(1);
-    expect(cameraZoom(ZOOM_IN_SECS + ZOOM_HOLD_SECS / 2)).toBe(1);
-    expect(cameraZoom(LANDED_SECS - ZOOM_OUT_SECS / 2)).toBeCloseTo(0.5, 6);
-    expect(cameraZoom(LANDED_SECS)).toBe(0);
-  });
-  it('shot phases sequence flight -> zoomIn -> hold -> zoomOut -> done', () => {
+});
+
+describe('shot stages and reload flourish', () => {
+  it('flight -> hold (1.6s) -> done; there is no zoom-out stage', () => {
     const f = flightTime(50);
     const seq: string[] = [];
     for (let t = 0; t < 4; t += 0.01) {
       const st = shotStage(t, f);
       if (seq[seq.length - 1] !== st) seq.push(st);
     }
-    expect(seq).toEqual(['flight', 'zoomIn', 'hold', 'zoomOut', 'done']);
+    expect(seq).toEqual(['flight', 'hold', 'done']);
     expect(shotStage(f - 0.001, f)).toBe('flight');
-    expect(shotStage(f + ZOOM_IN_SECS + 0.001, f)).toBe('hold');
-    expect(shotStage(f + LANDED_SECS - 0.001, f)).toBe('zoomOut');
-    expect(shotStage(f + LANDED_SECS, f)).toBe('done');
-    expect(LANDED_SECS).toBeCloseTo(1.7, 10);
+    expect(shotStage(f + 0.001, f)).toBe('hold');
+    expect(shotStage(f + HOLD_SECS - 0.001, f)).toBe('hold');
+    expect(shotStage(f + HOLD_SECS, f)).toBe('done');
+    expect(HOLD_SECS).toBeCloseTo(1.6, 10);
+    expect(CUT_FLASH_SECS).toBeCloseTo(0.12, 10);
+  });
+  it('reload flourish starts at 0, rises, holds ~0.25s at 1, and ends at 0 within ~0.7s', () => {
+    expect(reloadSlide(0)).toBe(0);
+    expect(reloadSlide(-1)).toBe(0);
+    expect(reloadSlide(0.05)).toBeGreaterThan(0);
+    expect(reloadSlide(0.22)).toBeCloseTo(1, 10);
+    expect(reloadSlide(0.35)).toBe(1);
+    expect(reloadSlide(0.46)).toBe(1);
+    expect(reloadSlide(0.6)).toBeLessThan(1);
+    expect(reloadSlide(RELOAD_SECS)).toBe(0);
+    expect(reloadSlide(5)).toBe(0);
+    expect(RELOAD_SECS).toBeCloseTo(0.7, 10);
+    let max = 0;
+    for (let u = 0; u < 1; u += 0.01) max = Math.max(max, reloadSlide(u));
+    expect(max).toBe(1);
   });
 });
 
