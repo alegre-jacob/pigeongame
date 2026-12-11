@@ -22,49 +22,110 @@ export const ROLL_DECEL = MU_ROLL * G;
 const E_BALL = 0.98;
 const E_RAIL = 0.78;
 const MU_RAIL = 0.2;
-const E_JAW = 0.5;
-export const JAW_R = 1.2;
 /** Cushion nose sits 0.4R above the ball centre: contact lever arm is 0.917R. */
 const NOSE_H = 0.4;
 const LEVER = Math.sqrt(1 - NOSE_H * NOSE_H);
-/** Rail ends: distance from a corner / from the side-pocket centre. */
-export const CORNER_GAP = 10;
-export const SIDE_GAP = 8;
 
 /** Power 0..1 -> cue-ball speed: fine control at the bottom, strong at the top. */
 export const powerToSpeed = (p: number) => VMIN + (VMAX - VMIN) * Math.min(1, Math.max(0, p)) ** 1.25;
 export const speedToPower = (v: number) => Math.min(1, Math.max(0, (v - VMIN) / (VMAX - VMIN))) ** (1 / 1.25);
 
-export interface Pocket {
-  x: number;
-  y: number;
-  /** capture radius (ball centre inside this = pocketed) */
-  r: number;
-  corner: boolean;
-  /** unit vector pointing out of the table through the pocket mouth */
+export interface Seg {
   ax: number;
   ay: number;
+  bx: number;
+  by: number;
 }
 
-const s2 = Math.SQRT1_2;
-export const POCKETS: Pocket[] = [
-  { x: 0, y: 0, r: 7.5, corner: true, ax: -s2, ay: -s2 },
-  { x: TABLE_W, y: 0, r: 7.5, corner: true, ax: s2, ay: -s2 },
-  { x: 0, y: TABLE_H / 2, r: 6.2, corner: false, ax: -1, ay: 0 },
-  { x: TABLE_W, y: TABLE_H / 2, r: 6.2, corner: false, ax: 1, ay: 0 },
-  { x: 0, y: TABLE_H, r: 7.5, corner: true, ax: -s2, ay: s2 },
-  { x: TABLE_W, y: TABLE_H, r: 7.5, corner: true, ax: s2, ay: s2 },
-];
+export interface Pocket {
+  /** HOLE centre and radius (table units): a ball drops only when its centre is inside this circle. */
+  x: number;
+  y: number;
+  r: number;
+  corner: boolean;
+  /** unit vector pointing out of the table through the mouth */
+  ax: number;
+  ay: number;
+  /** mouth centre and the two jaw tips (the mouth width is the distance between the tips) */
+  mx: number;
+  my: number;
+  tips: [number, number][];
+  /** outline of the dark cavity behind the rail ends: rail end, tip, back, back, tip, rail end */
+  cavity: [number, number][];
+}
 
-/** Rail tips that frame each pocket mouth (small static circles). */
-export const JAWS: [number, number][] = [];
-for (const px of [0, TABLE_W]) {
-  const dx = px === 0 ? 1 : -1;
-  for (const py of [0, TABLE_H]) {
-    const dy = py === 0 ? 1 : -1;
-    JAWS.push([px, py + dy * CORNER_GAP], [px + dx * CORNER_GAP, py]);
+/**
+ * Boundary geometry, shared by physics, rendering and table generation. Every cushion is a line segment
+ * (the ball tests as a capsule against them): long rails between mouths, short jaw facings that run from each
+ * rail end out to the jaw tip, and closed back walls behind each mouth so nothing can ever leave the table.
+ */
+export const CUSHIONS: Seg[] = [];
+export const POCKETS: Pocket[] = [];
+
+const CORNER_A0 = 9.4; // rail end -> corner: mouth = A0*sqrt2 = 13.3 = 2.2 ball diameters
+const CORNER_T = 3.6; // jaw runs 45deg out past the rail line by this much
+const SIDE_HW = 6.9; // mouth = 13.8 = 2.3 ball diameters
+const SIDE_S0 = 9.2; // rail end distance from the side-pocket centre line
+const SIDE_TS = 1.2; // jaw angles slightly outward
+const HOLE_R = 3.6;
+const HOLE_D = 3.6; // hole centre sits this far beyond the mouth line (hole edge touches the mouth)
+const CAVITY_D = 6.5;
+const seg = (ax: number, ay: number, bx: number, by: number) => CUSHIONS.push({ ax, ay, bx, by });
+
+function addPocket(corner: boolean, e1: [number, number], t1: [number, number], e2: [number, number], t2: [number, number], ux: number, uy: number) {
+  const b1: [number, number] = [t1[0] + ux * CAVITY_D, t1[1] + uy * CAVITY_D];
+  const b2: [number, number] = [t2[0] + ux * CAVITY_D, t2[1] + uy * CAVITY_D];
+  seg(e1[0], e1[1], t1[0], t1[1]);
+  seg(e2[0], e2[1], t2[0], t2[1]);
+  seg(t1[0], t1[1], b1[0], b1[1]);
+  seg(t2[0], t2[1], b2[0], b2[1]);
+  seg(b1[0], b1[1], b2[0], b2[1]);
+  const mx = (t1[0] + t2[0]) / 2;
+  const my = (t1[1] + t2[1]) / 2;
+  POCKETS.push({
+    x: mx + ux * HOLE_D, y: my + uy * HOLE_D, r: HOLE_R, corner, ax: ux, ay: uy, mx, my,
+    tips: [t1, t2], cavity: [e1, t1, b1, b2, t2, e2],
+  });
+}
+
+// order: TL, TR, ML, MR, BL, BR
+{
+  const s2 = Math.SQRT1_2;
+  const corner = (cx: number, cy: number) => {
+    const ix = cx === 0 ? 1 : -1;
+    const iy = cy === 0 ? 1 : -1;
+    addPocket(
+      true,
+      [cx, cy + iy * CORNER_A0], [cx - ix * CORNER_T, cy + iy * (CORNER_A0 - CORNER_T)],
+      [cx + ix * CORNER_A0, cy], [cx + ix * (CORNER_A0 - CORNER_T), cy - iy * CORNER_T],
+      -ix * s2, -iy * s2,
+    );
+  };
+  const side = (cx: number) => {
+    const ix = cx === 0 ? 1 : -1;
+    const cy = TABLE_H / 2;
+    addPocket(
+      false,
+      [cx, cy - SIDE_S0], [cx - ix * SIDE_TS, cy - SIDE_HW],
+      [cx, cy + SIDE_S0], [cx - ix * SIDE_TS, cy + SIDE_HW],
+      -ix, 0,
+    );
+  };
+  corner(0, 0);
+  corner(TABLE_W, 0);
+  side(0);
+  side(TABLE_W);
+  corner(0, TABLE_H);
+  corner(TABLE_W, TABLE_H);
+  const c = CORNER_A0;
+  const m = TABLE_H / 2;
+  // long rails between the mouths
+  seg(c, 0, TABLE_W - c, 0);
+  seg(c, TABLE_H, TABLE_W - c, TABLE_H);
+  for (const x of [0, TABLE_W]) {
+    seg(x, c, x, m - SIDE_S0);
+    seg(x, m + SIDE_S0, x, TABLE_H - c);
   }
-  JAWS.push([px, TABLE_H / 2 - SIDE_GAP], [px, TABLE_H / 2 + SIDE_GAP]);
 }
 
 export interface Ball {
@@ -90,7 +151,7 @@ export interface Ball {
 export type PhysEvent =
   | { type: 'ball'; a: number; b: number; speed: number }
   | { type: 'rail'; id: number; speed: number }
-  | { type: 'pocket'; id: number; pocket: number };
+  | { type: 'pocket'; id: number; pocket: number; x: number; y: number; vx: number; vy: number };
 
 export interface ShotLog {
   firstContact: number | null;
@@ -176,7 +237,7 @@ function advance(b: Ball) {
   const uy = b.vy + R * b.wx;
   const us = Math.hypot(ux, uy);
   const sp = Math.hypot(b.vx, b.vy);
-  if (us > 0.25) {
+  if (us > 1e-4) {
     // sliding: kinetic friction opposes the contact-point slip until it reaches zero
     const dec = 3.5 * MU_SLIDE * G * DT;
     const f = us > dec ? 1 : us / dec;
@@ -234,9 +295,6 @@ function advance(b: Ball) {
   }
 }
 
-const inSideSeg = (y: number) => (y >= CORNER_GAP && y <= TABLE_H / 2 - SIDE_GAP) || (y >= TABLE_H / 2 + SIDE_GAP && y <= TABLE_H - CORNER_GAP);
-const inEndSeg = (x: number) => x >= CORNER_GAP && x <= TABLE_W - CORNER_GAP;
-
 /**
  * Cushion impulse. (nx,ny) is the unit normal pointing into the table. The nose contacts the ball 0.4R above
  * its centre, which exactly preserves natural roll; friction at the nose acts on the tangential velocity and
@@ -271,81 +329,55 @@ function cushion(w: World, b: Ball, nx: number, ny: number) {
   w.events.push({ type: 'rail', id: b.id, speed: -vn });
 }
 
+/** Times the last-resort containment clamp fired (must stay 0; asserted in tests). */
+export const guard = { clamps: 0 };
+
+/** Capsule test against every cushion segment: push out to exactly R along (P-Q) and bounce if approaching. */
 function walls(w: World, b: Ball) {
   const R = BALL_R;
-  if (b.x < R && inSideSeg(b.y)) {
-    b.x = R;
-    cushion(w, b, 1, 0);
-  } else if (b.x > TABLE_W - R && inSideSeg(b.y)) {
-    b.x = TABLE_W - R;
-    cushion(w, b, -1, 0);
-  }
-  if (b.y < R && inEndSeg(b.x)) {
-    b.y = R;
-    cushion(w, b, 0, 1);
-  } else if (b.y > TABLE_H - R && inEndSeg(b.x)) {
-    b.y = TABLE_H - R;
-    cushion(w, b, 0, -1);
-  }
-  for (const [jx, jy] of JAWS) {
-    const dx = b.x - jx;
-    const dy = b.y - jy;
-    const d = Math.hypot(dx, dy);
-    const min = R + JAW_R;
-    if (d < min && d > 1e-6) {
-      const nx = dx / d;
-      const ny = dy / d;
-      b.x = jx + nx * min;
-      b.y = jy + ny * min;
-      const vn = b.vx * nx + b.vy * ny;
-      if (vn < 0) {
-        const k0 = keOf(b);
-        const dv = -(1 + E_JAW) * vn;
-        b.vx += dv * nx;
-        b.vy += dv * ny;
-        b.wx += (-dv * ny) / R;
-        b.wy += (dv * nx) / R;
-        const k1 = keOf(b);
-        if (k1 > k0) {
-          const s = Math.sqrt(k0 / k1);
-          b.vx *= s;
-          b.vy *= s;
-          b.wx *= s;
-          b.wy *= s;
-          b.wz *= s;
-        }
-        w.events.push({ type: 'rail', id: b.id, speed: -vn });
-      }
+  for (let pass = 0; pass < 2; pass++) {
+    for (const s of CUSHIONS) {
+      if (b.x < Math.min(s.ax, s.bx) - R || b.x > Math.max(s.ax, s.bx) + R || b.y < Math.min(s.ay, s.by) - R || b.y > Math.max(s.ay, s.by) + R) continue;
+      const dx = s.bx - s.ax;
+      const dy = s.by - s.ay;
+      const l2 = dx * dx + dy * dy;
+      let t = ((b.x - s.ax) * dx + (b.y - s.ay) * dy) / l2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = s.ax + dx * t;
+      const qy = s.ay + dy * t;
+      const ex = b.x - qx;
+      const ey = b.y - qy;
+      const d2 = ex * ex + ey * ey;
+      if (d2 >= R * R || d2 < 1e-12) continue;
+      const d = Math.sqrt(d2);
+      const nx = ex / d;
+      const ny = ey / d;
+      b.x = qx + nx * R;
+      b.y = qy + ny * R;
+      cushion(w, b, nx, ny);
     }
+  }
+  // last resort: the closed cavities make this unreachable
+  if (b.x < -12 || b.x > TABLE_W + 12 || b.y < -12 || b.y > TABLE_H + 12) {
+    guard.clamps++;
+    b.x = Math.min(TABLE_W - R, Math.max(R, b.x));
+    b.y = Math.min(TABLE_H - R, Math.max(R, b.y));
+    b.vx = b.vy = 0;
   }
 }
 
+/** A ball drops only when its centre is over a hole. No capture radius on the felt, no attraction. */
 function pocketCheck(w: World, b: Ball) {
-  let hit = -1;
   for (let i = 0; i < POCKETS.length; i++) {
     const p = POCKETS[i];
     if (Math.hypot(b.x - p.x, b.y - p.y) < p.r) {
-      hit = i;
-      break;
+      w.events.push({ type: 'pocket', id: b.id, pocket: i, x: b.x, y: b.y, vx: b.vx, vy: b.vy });
+      b.pocketed = true;
+      b.pocket = i;
+      b.vx = b.vy = b.wx = b.wy = b.wz = 0;
+      w.shot.pocketed.push({ id: b.id, pocket: i });
+      return;
     }
-  }
-  if (hit < 0 && (b.x < 0 || b.x > TABLE_W || b.y < 0 || b.y > TABLE_H)) {
-    // slipped through a rail gap: nearest pocket takes it
-    let bd = Infinity;
-    for (let i = 0; i < POCKETS.length; i++) {
-      const d = Math.hypot(b.x - POCKETS[i].x, b.y - POCKETS[i].y);
-      if (d < bd) {
-        bd = d;
-        hit = i;
-      }
-    }
-  }
-  if (hit >= 0) {
-    b.pocketed = true;
-    b.pocket = hit;
-    b.vx = b.vy = b.wx = b.wy = b.wz = 0;
-    w.shot.pocketed.push({ id: b.id, pocket: hit });
-    w.events.push({ type: 'pocket', id: b.id, pocket: hit });
   }
 }
 

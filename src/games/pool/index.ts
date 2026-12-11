@@ -13,7 +13,7 @@ import { theme } from '../../core/theme';
 import { BALL_R, DT, POCKETS, ballById, createWorld, shoot, stepWorld, type Ball, type World } from './physics';
 import { castAim } from './aim';
 import { generateTable } from './table';
-import { callPocket, initTurn, maxScore, resolveShot, summaryOf, type ShotResult, type TurnState } from './rules';
+import { callPocket, initTurn, isLegalFirstContact, maxScore, resolveShot, summaryOf, type ShotResult, type TurnState } from './rules';
 import {
   computeLayout, drawAimGuide, drawBackground, drawBall3D, drawBanner, drawCue, drawGroupPill, drawPrompt,
   drawSlider, drawSpinButton, drawSpinModal, drawTable, drawTray, px, py, spinModalRect, type Layout,
@@ -24,6 +24,7 @@ type Mode = 'none' | 'aim' | 'power' | 'spinBtn' | 'tap' | 'modalDot';
 
 const STRIKE_S = 0.09;
 const PULL_PX = 34;
+const SINK_S = 0.26;
 
 const game: GameModule = {
   id: 'pool',
@@ -56,7 +57,7 @@ const game: GameModule = {
     let flash = 0;
     let sfxCool = 0;
     const trayPop: Record<number, number> = {};
-    const sinking: { id: number; pocket: number; x: number; y: number; t: number; q: Ball }[] = [];
+    const sinking: { id: number; pocket: number; x: number; y: number; vx: number; vy: number; t: number; q: Ball }[] = [];
     const parts: { x: number; y: number; vx: number; vy: number; life: number; color: string }[] = [];
 
     const nearestTarget = () => {
@@ -146,7 +147,7 @@ const game: GameModule = {
           }
         } else if (e.type === 'pocket') {
           const b = ballById(world, e.id)!;
-          sinking.push({ id: e.id, pocket: e.pocket, x: b.x, y: b.y, t: 0, q: { ...b } });
+          sinking.push({ id: e.id, pocket: e.pocket, x: e.x, y: e.y, vx: e.vx, vy: e.vy, t: 0, q: { ...b } });
           if (e.id === 0) {
             sfx.bad();
             haptic([20, 40, 20]);
@@ -373,7 +374,7 @@ const game: GameModule = {
         }
       }
       for (const s of sinking) s.t += dt;
-      for (let i = sinking.length - 1; i >= 0; i--) if (sinking[i].t > 0.35) sinking.splice(i, 1);
+      for (let i = sinking.length - 1; i >= 0; i--) if (sinking[i].t > SINK_S) sinking.splice(i, 1);
       for (const p of parts) {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -393,19 +394,27 @@ const game: GameModule = {
       if (showAim && !spinOpen) {
         const others = world.balls.filter((b) => !b.pocketed && b.id !== 0);
         const hit = castAim(cue.x, cue.y, angle, others);
-        drawAimGuide(g, l, cue, angle, hit, 0.95);
+        drawAimGuide(g, l, cue, angle, hit, 0.95, hit.hitId !== null && !isLegalFirstContact(st, hit.hitId));
       }
       for (const b of world.balls) {
         if (b.pocketed) continue;
         drawBall3D(g, px(l, b.x), py(l, b.y), r, b.id, b);
       }
       for (const s of sinking) {
+        // keeps rolling the way it was going while dropping into the hole: no snap, no pull
         const pk = POCKETS[s.pocket];
-        const k = Math.min(1, s.t / 0.3);
+        const k = Math.min(1, s.t / SINK_S);
         const e = k * k;
-        const x = px(l, s.x + (pk.x - pk.ax * 0 - s.x) * e);
-        const y = py(l, s.y + (pk.y - s.y) * e);
-        drawBall3D(g, x, y, r * (1 - 0.55 * e), s.id, s.q, 1 - e);
+        const sp = Math.hypot(s.vx, s.vy) || 1;
+        const carry = Math.min(sp, 60) * s.t * (1 - e);
+        const x = px(l, s.x + (pk.x - s.x) * e + (s.vx / sp) * carry);
+        const y = py(l, s.y + (pk.y - s.y) * e + (s.vy / sp) * carry);
+        const rr = r * (1 - 0.45 * e);
+        drawBall3D(g, x, y, rr, s.id, s.q, 1);
+        g.beginPath();
+        g.arc(x, y, rr, 0, Math.PI * 2);
+        g.fillStyle = `rgba(4,6,26,${0.85 * e})`;
+        g.fill();
       }
       if (showAim && !spinOpen) {
         let gap = r + 3;

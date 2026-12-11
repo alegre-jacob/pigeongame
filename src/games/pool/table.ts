@@ -1,5 +1,5 @@
 import { mulberry32, randInt, randRange, shuffle, type Rng } from '../../core/seed';
-import { BALL_R, JAWS, JAW_R, POCKETS, TABLE_H, TABLE_W } from './physics';
+import { BALL_R, CUSHIONS, POCKETS, TABLE_H, TABLE_W } from './physics';
 
 export type Group = 'solids' | 'stripes';
 
@@ -20,13 +20,14 @@ export const isOwn = (id: number, g: Group) => (g === 'solids' ? id >= 1 && id <
 
 const MIN_SEP = 2 * BALL_R + 1.4;
 const EDGE = 8;
-const POCKET_CLEAR = 14;
+const SEG_CLEAR = BALL_R + 2.5;
 
 function place(rng: Rng, placed: { x: number; y: number }[]): { x: number; y: number } | null {
   for (let tries = 0; tries < 60; tries++) {
     const x = randRange(rng, EDGE, TABLE_W - EDGE);
     const y = randRange(rng, EDGE, TABLE_H - EDGE);
-    if (POCKETS.some((p) => Math.hypot(x - p.x, y - p.y) < POCKET_CLEAR)) continue;
+    if (CUSHIONS.some((s) => segDist(x, y, s.ax, s.ay, s.bx, s.by) < SEG_CLEAR)) continue;
+    if (POCKETS.some((p) => Math.hypot(x - p.mx, y - p.my) < 13)) continue;
     if (placed.some((q) => Math.hypot(x - q.x, y - q.y) < MIN_SEP)) continue;
     return { x, y };
   }
@@ -60,6 +61,14 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+function ccw(ax: number, ay: number, bx: number, by: number, cx: number, cy: number) {
+  return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+}
+export function segSegDist(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number) {
+  if (ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) && ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy)) return 0;
+  return Math.min(segDist(ax, ay, cx, cy, dx, dy), segDist(bx, by, cx, cy, dx, dy), segDist(cx, cy, ax, ay, bx, by), segDist(dx, dy, ax, ay, bx, by));
+}
+
 /** All clean (unobstructed, sane-angle) pot attempts, easiest first. */
 export function findShots(inp: ShotInput): ShotOption[] {
   const out: ShotOption[] = [];
@@ -88,7 +97,8 @@ export function findShots(inp: ShotInput): ShotOption[] {
       cy /= dCue;
       const cos = cx * dx + cy * dy;
       if (cos < Math.cos((72 * Math.PI) / 180)) continue;
-      let blocked = JAWS.some(([jx, jy]) => segDist(jx, jy, t.x, t.y, p.x, p.y) < BALL_R + JAW_R + 0.4);
+      // the path to the mouth must clear every cushion (rails and jaws), so the ball really fits in
+      let blocked = CUSHIONS.some((s) => segSegDist(t.x, t.y, p.mx, p.my, s.ax, s.ay, s.bx, s.by) < BALL_R + 0.3);
       for (const o of inp.balls) {
         if (o.id === t.id) continue;
         if (segDist(o.x, o.y, inp.cue.x, inp.cue.y, gx, gy) < D - 0.2) blocked = true;

@@ -50,6 +50,11 @@ export function initTurn(group: Group, own: number[]): TurnState {
 
 export const maxScore = (own: number) => own + EIGHT_BONUS;
 
+/** Is hitting ball `id` first a legal first contact right now? (own group, or the 8 once the group is cleared) */
+export function isLegalFirstContact(s: TurnState, id: number): boolean {
+  return s.phase === 'eight' ? id === 8 : s.remaining.includes(id);
+}
+
 export function callPocket(s: TurnState, pocket: number): TurnState {
   return s.phase === 'eight' ? { ...s, calledPocket: pocket } : s;
 }

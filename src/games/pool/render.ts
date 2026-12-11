@@ -1,5 +1,5 @@
 import { roundRect, theme } from '../../core/theme';
-import { BALL_R, CORNER_GAP, POCKETS, SIDE_GAP, TABLE_H, TABLE_W } from './physics';
+import { BALL_R, CUSHIONS, POCKETS, TABLE_H, TABLE_W } from './physics';
 import type { Group } from './table';
 import type { Ball } from './physics';
 
@@ -37,7 +37,7 @@ export function computeLayout(W: number, H: number): Layout {
   const topPad = 46;
   const bottomPad = 58;
   const gut = 46;
-  const rail = 15;
+  const rail = 17;
   const sc = Math.min((W - 2 * gut - 2 * rail) / TABLE_W, (H - topPad - bottomPad - 2 * rail) / TABLE_H, 4.2);
   const tw = TABLE_W * sc;
   const th = TABLE_H * sc;
@@ -132,42 +132,65 @@ export function drawTable(g: CanvasRenderingContext2D, L: Layout, called: number
   g.arc(px(L, TABLE_W / 2), py(L, TABLE_H * 0.25), 2.5, 0, Math.PI * 2);
   g.fill();
   g.restore();
-  // pockets
-  POCKETS.forEach((p, i) => {
-    const cx = px(L, p.x) + p.ax * 3;
-    const cy = py(L, p.y) + p.ay * 3;
-    const r = (p.corner ? 7.6 : 6.4) * L.sc * 0.82 + (p.corner ? 1 : 0);
+  // pocket cavities cut into the cushion: drawn from the exact physics outline, then the holes at their true radius
+  const P = (x: number, y: number): [number, number] => [px(L, x), py(L, y)];
+  g.lineJoin = 'round';
+  g.save();
+  roundRect(g, L.fx, L.fy, L.fw, L.fh, 22);
+  g.clip();
+  for (const p of POCKETS) {
     g.beginPath();
-    g.arc(cx, cy, r, 0, Math.PI * 2);
-    g.fillStyle = INK;
+    p.cavity.forEach(([x, y], k) => {
+      const [sx, sy] = P(x, y);
+      if (k === 0) g.moveTo(sx, sy);
+      else g.lineTo(sx, sy);
+    });
+    g.closePath();
+    g.fillStyle = '#1b2250';
     g.fill();
+  }
+  // cushion faces: the rails and jaw facings exactly as the physics sees them
+  g.strokeStyle = INK;
+  g.lineWidth = 2.5;
+  g.lineCap = 'round';
+  g.beginPath();
+  for (const s of CUSHIONS) {
+    const [ax, ay] = P(s.ax, s.ay);
+    const [bx, by] = P(s.bx, s.by);
+    g.moveTo(ax, ay);
+    g.lineTo(bx, by);
+  }
+  g.stroke();
+  g.restore();
+  POCKETS.forEach((p, i) => {
+    const hx = px(L, p.x);
+    const hy = py(L, p.y);
+    const r = p.r * L.sc;
     g.beginPath();
-    g.arc(cx - p.ax * 1.5, cy - p.ay * 1.5, r * 0.62, 0, Math.PI * 2);
-    g.fillStyle = '#0d1030';
+    g.arc(hx, hy, r, 0, Math.PI * 2);
+    g.fillStyle = '#04061a';
     g.fill();
     if (callMode) {
       const pulse = 0.5 + 0.5 * Math.sin(t * 5 + i);
       g.beginPath();
-      g.arc(px(L, p.x), py(L, p.y), r + 5 + pulse * 3, 0, Math.PI * 2);
+      g.arc(hx, hy, r + 3 + pulse * 3, 0, Math.PI * 2);
       g.lineWidth = 3;
       g.strokeStyle = called === i ? C.sun : `rgba(255,255,255,${0.55 + pulse * 0.4})`;
       g.stroke();
     }
     if (called === i) {
       g.beginPath();
-      g.arc(px(L, p.x), py(L, p.y), r + 5, 0, Math.PI * 2);
+      g.arc(hx, hy, r + 3, 0, Math.PI * 2);
       g.lineWidth = 4;
       g.strokeStyle = C.sun;
       g.stroke();
       g.fillStyle = C.sun;
-      g.font = `700 ${Math.round(r)}px ${theme.font.display}`;
+      g.font = `800 ${Math.round(r * 1.1)}px ${theme.font.display}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText('8', px(L, p.x) + (p.ax === 0 ? 0 : -p.ax * r * 1.9), py(L, p.y) + (p.ay === 0 ? 0 : -p.ay * r * 1.9) + (p.ay === 0 ? 0 : 0));
+      g.fillText('8', hx, hy + 1);
     }
   });
-  void CORNER_GAP;
-  void SIDE_GAP;
   void FELT_DARK;
 }
 
@@ -224,6 +247,7 @@ export function drawAimGuide(
   cue: { x: number; y: number }, angle: number,
   hit: { gx: number; gy: number; hitId: number | null; ox: number; oy: number; cx: number; cy: number; cueKeep: number },
   alpha: number,
+  illegal = false,
 ) {
   const r = BALL_R * L.sc;
   const x0 = px(L, cue.x);
@@ -247,15 +271,31 @@ export function drawAimGuide(
   const ux = Math.cos(angle);
   const uy = Math.sin(angle);
   line(x0 + ux * r, y0 + uy * r, x1, y1, 2);
+  const bad = illegal && hit.hitId !== null;
   g.beginPath();
   g.arc(x1, y1, r, 0, Math.PI * 2);
   g.strokeStyle = 'rgba(31,37,68,0.35)';
   g.lineWidth = 4.5;
   g.stroke();
-  g.strokeStyle = '#fff';
+  g.strokeStyle = bad ? C.danger : '#fff';
   g.lineWidth = 2;
   g.stroke();
-  if (hit.hitId !== null) {
+  if (bad) {
+    // X through the ghost ball: you may not hit this ball first
+    const k = r * 0.62;
+    g.beginPath();
+    g.moveTo(x1 - k, y1 - k);
+    g.lineTo(x1 + k, y1 + k);
+    g.moveTo(x1 + k, y1 - k);
+    g.lineTo(x1 - k, y1 + k);
+    g.strokeStyle = INK;
+    g.lineWidth = 5.5;
+    g.stroke();
+    g.strokeStyle = C.danger;
+    g.lineWidth = 3;
+    g.stroke();
+  }
+  if (hit.hitId !== null && !bad) {
     const ol = 34 * L.sc * 0.5;
     const ocx = x1 + hit.ox * 2 * r;
     const ocy = y1 + hit.oy * 2 * r;
@@ -669,7 +709,74 @@ function capPath(g: CanvasRenderingContext2D, x: number, y: number, r: number, a
 
 const OCTA: V3[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const BADGE_COS = 0.86;
-const BAND_SIN = 0.5;
+/** A stripe covers latitudes within +-33 degrees of the equator, about 54% of the sphere. */
+export const BAND_SIN = Math.sin((33 * Math.PI) / 180);
+
+/** Is the sphere point with screen-space normal (nx,ny,nz) inside the coloured band, given the image Y of the band axis? */
+export function isBand(nx: number, ny: number, nz: number, Y: V3): boolean {
+  return Math.abs(nx * Y[0] + ny * Y[1] + nz * Y[2]) < BAND_SIN;
+}
+
+/** Fraction of the visible disc that is band for an orientation (grid-sampled). */
+export function bandCoverage(q: Pick<Ball, 'qw' | 'qx' | 'qy' | 'qz'>, n = 40): number {
+  const Y = axesOf(q)[1];
+  let inside = 0;
+  let band = 0;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const nx = ((i + 0.5) / n) * 2 - 1;
+      const ny = ((j + 0.5) / n) * 2 - 1;
+      const r2 = nx * nx + ny * ny;
+      if (r2 >= 1) continue;
+      inside++;
+      if (isBand(nx, ny, Math.sqrt(1 - r2), Y)) band++;
+    }
+  }
+  return band / inside;
+}
+
+const stripeCache = new Map<number, { cv: HTMLCanvasElement; key: string }>();
+function hexRgb(c: string): V3 {
+  return [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+}
+function stripeCanvas(id: number, Y: V3, r: number, sc: number, q: Pick<Ball, 'qw' | 'qx' | 'qy' | 'qz'>): HTMLCanvasElement {
+  const S = Math.ceil(2 * r * sc) + 2;
+  let e = stripeCache.get(id);
+  if (!e) {
+    e = { cv: document.createElement('canvas'), key: '' };
+    stripeCache.set(id, e);
+  }
+  const key = `${S}|${q.qw.toFixed(3)}|${q.qx.toFixed(3)}|${q.qy.toFixed(3)}|${q.qz.toFixed(3)}`;
+  if (e.key === key) return e.cv;
+  e.key = key;
+  const cv = e.cv;
+  cv.width = S;
+  cv.height = S;
+  const c2 = cv.getContext('2d')!;
+  const img = c2.createImageData(S, S);
+  const d = img.data;
+  const rp = (S - 2) / 2;
+  const mid = S / 2;
+  const col = hexRgb(ballColor(id));
+  for (let j = 0; j < S; j++) {
+    for (let i = 0; i < S; i++) {
+      const nx = (i + 0.5 - mid) / rp;
+      const ny = (j + 0.5 - mid) / rp;
+      const r2 = nx * nx + ny * ny;
+      if (r2 > 1.1) continue;
+      const nz = Math.sqrt(Math.max(0, 1 - r2));
+      const dd = Math.abs(nx * Y[0] + ny * Y[1] + nz * Y[2]);
+      const m = Math.min(1, Math.max(0, (BAND_SIN - dd) / 0.07 + 0.5));
+      const o = (j * S + i) * 4;
+      d[o] = 255 + (col[0] - 255) * m;
+      d[o + 1] = 255 + (col[1] - 255) * m;
+      d[o + 2] = 255 + (col[2] - 255) * m;
+      d[o + 3] = 255;
+    }
+  }
+  c2.putImageData(img, 0, 0);
+  return cv;
+}
 
 /**
  * A rolling ball: markings are fixed points on the sphere, rotated by the integrated 3D orientation, and drawn as
@@ -697,12 +804,11 @@ export function drawBall3D(
   g.arc(x, y, r - 0.5, 0, Math.PI * 2);
   g.clip();
   if (isStripe(id)) {
-    // coloured band around the great circle perpendicular to body-Y, white caps beyond +-30 degrees
-    g.fillStyle = col;
-    g.fillRect(x - r, y - r, 2 * r, 2 * r);
-    g.fillStyle = '#fff';
-    if (capPath(g, x, y, r, Y, BAND_SIN)) g.fill();
-    if (capPath(g, x, y, r, [-Y[0], -Y[1], -Y[2]], BAND_SIN)) g.fill();
+    // per-pixel band: correct from every viewpoint (a ring of colour always shows, even with a cap facing us)
+    const sc = g.getTransform().a || 1;
+    const cv = stripeCanvas(id, Y, r, sc, q);
+    const side = cv.width / sc;
+    g.drawImage(cv, x - side / 2, y - side / 2, side, side);
   }
   if (id === 0) {
     for (const o of OCTA) {
