@@ -44,44 +44,47 @@ function tone(freq: number, dur: number, type: OscillatorType = 'sine', gain = 0
   o.stop(a.currentTime + dur);
 }
 
-/**
- * One throaty pigeon "coo" syllable: a lowpassed triangle gliding f0 -> f1, with a fast
- * amplitude flutter (the burble in a real coo) and a soft attack/release.
- */
-function cooNote(a: AudioContext, at: number, f0: number, f1: number, dur: number, gain: number) {
-  const o = a.createOscillator();
-  const lp = a.createBiquadFilter();
-  const g = a.createGain();
-  const trem = a.createOscillator();
-  const tremDepth = a.createGain();
-  o.type = 'triangle';
-  o.frequency.setValueAtTime(f0, at);
-  o.frequency.exponentialRampToValueAtTime(f1, at + dur);
-  lp.type = 'lowpass';
-  lp.frequency.value = 900;
-  lp.Q.value = 4;
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(gain, at + 0.045);
-  g.gain.setValueAtTime(gain, at + dur * 0.6);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  trem.frequency.value = 26;
-  tremDepth.gain.value = gain * 0.45;
-  trem.connect(tremDepth).connect(g.gain);
-  o.connect(lp).connect(g).connect(a.destination);
-  o.start(at);
-  trem.start(at);
-  o.stop(at + dur + 0.02);
-  trem.stop(at + dur + 0.02);
+/** Shared white-noise buffer for flutter / swoosh sounds. */
+let noiseBuf: AudioBuffer | null = null;
+function noise(a: AudioContext): AudioBuffer {
+  if (!noiseBuf || noiseBuf.sampleRate !== a.sampleRate) {
+    noiseBuf = a.createBuffer(1, Math.floor(a.sampleRate * 0.5), a.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  return noiseBuf;
 }
 
-/** "hoo-ROO-oo": the Daily Pigeon coo, played when you hit Play. */
-function coo() {
+/** One wing beat: a short band-passed noise "whup" with a fast attack and decay. */
+function wingBeat(a: AudioContext, at: number, gain: number, freq: number) {
+  const src = a.createBufferSource();
+  src.buffer = noise(a);
+  const bp = a.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(freq * 0.7, at);
+  bp.frequency.exponentialRampToValueAtTime(freq * 1.3, at + 0.05);
+  bp.Q.value = 1.2;
+  const g = a.createGain();
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(gain, at + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + 0.07);
+  src.connect(bp).connect(g).connect(a.destination);
+  src.start(at, Math.random() * 0.3);
+  src.stop(at + 0.08);
+}
+
+/** A pigeon taking off: a quick flurry of wing claps that speeds up and fades away. */
+function flutter() {
   const a = ctx();
   if (!a) return;
-  const t = a.currentTime + 0.01;
-  cooNote(a, t, 360, 330, 0.16, 0.16);
-  cooNote(a, t + 0.17, 470, 380, 0.3, 0.22);
-  cooNote(a, t + 0.5, 380, 300, 0.24, 0.15);
+  let t = a.currentTime + 0.01;
+  let gap = 0.075;
+  for (let i = 0; i < 9; i++) {
+    const k = i / 8;
+    wingBeat(a, t, 0.5 * (1 - 0.75 * k), 1300 + 500 * k);
+    t += gap;
+    gap *= 0.9;
+  }
 }
 
 /**
@@ -143,8 +146,8 @@ export const sfx = {
   bad: () => tone(200, 0.15, 'sawtooth', 0.06, 120),
   hit: () => tone(140, 0.08, 'square', 0.12, 60),
   whoosh: () => tone(300, 0.25, 'sine', 0.08, 900),
-  /** The pigeon coo for Play buttons. */
-  coo,
+  /** Pigeon wing-flap take-off for Play buttons. */
+  coo: flutter,
   /** UI: soft "pop" for buttons, cards and toggles. */
   click: () => {
     tone(620, 0.05, 'sine', 0.09, 900);
