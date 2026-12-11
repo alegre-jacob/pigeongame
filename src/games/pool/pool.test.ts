@@ -92,10 +92,11 @@ describe('physics', () => {
     settle(w);
     expect(w.moving).toBe(false);
   });
-  it('max speed is break-like (~9 m/s) and a soft shot is ~0.5 m/s', () => {
-    expect(powerToSpeed(1)).toBeGreaterThan(900);
-    expect(powerToSpeed(1)).toBeLessThanOrEqual(1000);
+  it('max speed is strong but controllable (~6 m/s), soft shots are soft, and the curve is near-linear', () => {
+    expect(powerToSpeed(1)).toBe(650);
     expect(powerToSpeed(0.05)).toBeLessThan(60);
+    // half the pull gives a solid medium shot (no dead low end)
+    expect(powerToSpeed(0.5)).toBeGreaterThan(250);
   });
   it('no tunnelling at max power: ball stays on table and hits the ball in its way', () => {
     const w = one(50, 190, [{ id: 3, x: 50, y: 20 }]);
@@ -189,8 +190,8 @@ describe('physics', () => {
     const a1 = v1 - v2;
     const a2 = v2 - v3;
     expect(c.y).toBeGreaterThan(5); // still on the table, no rail hit confounding it
-    expect(a1).toBeGreaterThan(12); // ~51 u/s^2 over 0.3s
-    expect(a1).toBeLessThan(18);
+    expect(a1).toBeGreaterThan(4); // ~21 u/s^2 over 0.3s
+    expect(a1).toBeLessThan(9);
     expect(Math.abs(a1 - a2) / a1).toBeLessThan(0.08);
   });
   it('cushion keeps ~75-80% of the normal speed', () => {

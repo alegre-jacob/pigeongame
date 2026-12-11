@@ -9,14 +9,14 @@ export const TABLE_H = 200;
 export const BALL_R = 3;
 /** Fixed substep. Max ball speed ~950 u/s => <1 unit per step, so no tunnelling. */
 export const DT = 1 / 960;
-/** Cue-ball speed at 100% power (units/s). 1 unit ~ 9.5 mm, so ~9 m/s. */
-export const VMAX = 950;
-const VMIN = 40;
+/** Cue-ball speed at 100% power (units/s). 1 unit ~ 9.5 mm, so ~6 m/s: strong but controllable. */
+export const VMAX = 650;
+const VMIN = 25;
 /** gravity in units/s^2 (9.81 m/s^2 / 9.5 mm). */
 const G = 1033;
 const MU_SLIDE = 0.2;
 /** Rolling resistance: tuned so shots die out in a few seconds like a mobile pool game. */
-const MU_ROLL = 0.05;
+const MU_ROLL = 0.02;
 /** Rolling deceleration (units/s^2), constant. */
 export const ROLL_DECEL = MU_ROLL * G;
 const E_BALL = 0.98;
@@ -32,8 +32,8 @@ export const CORNER_GAP = 10;
 export const SIDE_GAP = 8;
 
 /** Power 0..1 -> cue-ball speed: fine control at the bottom, strong at the top. */
-export const powerToSpeed = (p: number) => VMIN + (VMAX - VMIN) * Math.min(1, Math.max(0, p)) ** 2;
-export const speedToPower = (v: number) => Math.sqrt(Math.min(1, Math.max(0, (v - VMIN) / (VMAX - VMIN))));
+export const powerToSpeed = (p: number) => VMIN + (VMAX - VMIN) * Math.min(1, Math.max(0, p)) ** 1.25;
+export const speedToPower = (v: number) => Math.min(1, Math.max(0, (v - VMIN) / (VMAX - VMIN))) ** (1 / 1.25);
 
 export interface Pocket {
   x: number;
