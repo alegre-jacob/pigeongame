@@ -356,11 +356,12 @@ export function drawCue(g: CanvasRenderingContext2D, L: Layout, cue: { x: number
   g.lineWidth = 2.5;
   g.strokeStyle = INK;
   g.stroke();
-  poly(0, 1, C.sand);
-  poly(0.62, 1, C.coral);
-  poly(0.6, 0.63, INK);
-  poly(0, 0.035, C.sky);
-  poly(0.035, 0.07, '#fff');
+  // same colours as the power cue on the left: cream shaft, navy butt, blue tip
+  poly(0, 1, '#F4E6C8');
+  poly(0.6, 1, '#3A3F66');
+  poly(0.595, 0.615, INK);
+  poly(0, 0.012, C.sky);
+  poly(0.012, 0.03, '#fff');
   g.restore();
 }
 
