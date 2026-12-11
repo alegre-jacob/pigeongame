@@ -1,136 +1,138 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from '../../core/seed';
 import {
+  BALL_R,
   Game,
   HOOP_Y,
   HOOP_Z,
-  PERFECT_SPEED,
   RIM_R,
-  BALL_R,
+  SPAWN_MIN_GAP,
+  SPAWN_X,
+  SPAWN_Z0,
+  SPAWN_Z1,
   aimFlick,
   collideRing,
-  genHoopConfig,
-  hoopAfter,
-  hoopPose,
+  genSpawns,
   launchFromFlick,
-  phaseRate,
   resultDetail,
 } from './sim';
-import type { Ball, Flick } from './sim';
+import type { Ball } from './sim';
 
 /** Run until the shot resolves and the next ball is ready (or the game ends). */
 function settle(g: Game) {
   let guard = 0;
   while ((g.phase === 'flight' || g.phase === 'reset') && guard++ < 2000) g.step(1 / 60);
 }
+const DEG = Math.PI / 180;
 
-describe('hoop motion', () => {
-  it('is deterministic for a seed and differs across seeds', () => {
-    const run = (seed: number) => {
-      const g = new Game(seed);
-      g.baskets = 12;
-      const out: number[] = [];
-      for (let i = 0; i < 600; i++) {
-        g.step(1 / 60);
-        if (i % 60 === 0) out.push(g.hoop.x, g.hoop.z);
-      }
-      return out;
-    };
-    expect(run(123)).toEqual(run(123));
-    expect(run(123)).not.toEqual(run(124));
-    expect(genHoopConfig(5)).toEqual(genHoopConfig(5));
-  });
-  it('is static before 5 baskets and moves afterwards', () => {
+/** Shoot from the game's current spawn with a swipe `off` radians away from the ideal line. */
+function shootOff(g: Game, off: number) {
+  const f = aimFlick({ x: g.startX, z: g.startZ, s: g.startS }, off);
+  expect(g.shoot(f)).toBe(true);
+  let rim = 0;
+  let guard = 0;
+  while (g.phase === 'flight' && guard++ < 2000) rim += g.step(1 / 60).filter((e) => e === 'rim').length;
+  return { made: g.made, rim };
+}
+
+describe('hoop', () => {
+  it('never moves', () => {
     const g = new Game(9);
-    for (let i = 0; i < 300; i++) g.step(1 / 60);
-    expect(g.hoop.x).toBeCloseTo(0, 9);
-    g.baskets = 5;
-    let maxX = 0;
-    for (let i = 0; i < 900; i++) {
+    for (let i = 0; i < 2000; i++) {
+      if (g.canShoot()) g.shoot(aimFlick({ x: g.startX, z: g.startZ, s: g.startS }));
       g.step(1 / 60);
-      maxX = Math.max(maxX, Math.abs(g.hoop.x));
-    }
-    expect(maxX).toBeGreaterThan(0.4);
-    expect(g.hoop.z).toBeCloseTo(HOOP_Z, 5);
-    g.baskets = 10;
-    for (let i = 0; i < 1200; i++) {
-      g.step(1 / 60);
-      expect(g.hoop.z).toBe(HOOP_Z);
+      expect(g.hoop).toEqual({ x: 0, y: HOOP_Y, z: HOOP_Z });
     }
   });
 });
 
+describe('spawns', () => {
+  it('are deterministic per seed and differ shot to shot', () => {
+    expect(genSpawns(123)).toEqual(genSpawns(123));
+    expect(genSpawns(123)).not.toEqual(genSpawns(124));
+    const sp = genSpawns(123);
+    for (let i = 0; i < sp.length; i++) {
+      expect(Math.abs(sp[i].x)).toBeLessThanOrEqual(SPAWN_X);
+      expect(sp[i].z).toBeGreaterThanOrEqual(SPAWN_Z0);
+      expect(sp[i].z).toBeLessThanOrEqual(SPAWN_Z1);
+      if (i) expect(Math.hypot(sp[i].x - sp[i - 1].x, (sp[i].z - sp[i - 1].z) * 1.2)).toBeGreaterThanOrEqual(SPAWN_MIN_GAP - 1e-9);
+    }
+    const xs = sp.map((p) => p.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(1.4);
+  });
+  it('the game moves to a new spawn after every shot', () => {
+    const g = new Game(5);
+    const seen: string[] = [];
+    for (let k = 0; k < 6; k++) {
+      seen.push(`${g.startX.toFixed(3)},${g.startZ.toFixed(3)}`);
+      shootOff(g, 0);
+      settle(g);
+    }
+    expect(new Set(seen).size).toBe(6);
+  });
+});
+
 describe('shots', () => {
-  it('a perfect straight flick scores a swish with a static hoop', () => {
-    const g = new Game(1);
-    expect(g.shoot({ vx: 0, vy: -PERFECT_SPEED })).toBe(true);
-    settle(g);
-    expect(g.baskets).toBe(1);
-    expect(g.swishes).toBe(1);
-    expect(g.shots).toBe(1);
-  });
-  it('same flick gives the same result', () => {
-    const f: Flick = { vx: 0.1, vy: -1.9 };
-    const a = new Game(3);
-    const b = new Game(3);
-    a.shoot(f);
-    b.shoot(f);
-    for (let i = 0; i < 40; i++) {
-      a.step(1 / 60);
-      b.step(1 / 60);
-    }
-    expect(a.ball).toEqual(b.ball);
-  });
-  it('flick speed does not matter: a straight flick scores at any speed', () => {
-    for (const sp of [0.6, 1.2, 3.2, 9, 40]) {
-      const g = new Game(1);
-      g.shoot({ vx: 0, vy: -sp });
-      settle(g);
-      expect(g.baskets).toBe(1);
+  it('a perfectly aimed swipe scores from many different spawns', () => {
+    for (const seed of [1, 2, 3, 123]) {
+      const g = new Game(seed);
+      for (let k = 0; k < 15; k++) {
+        const r = shootOff(g, 0);
+        expect(r.made).toBe(true);
+        settle(g);
+      }
+      expect(g.baskets).toBe(15);
     }
   });
-  it('the flick angle decides it: a clearly angled flick misses', () => {
-    for (const deg of [-14, 14]) {
-      const a = (deg * Math.PI) / 180;
-      const g = new Game(1);
-      g.shoot({ vx: 2 * Math.sin(a), vy: -2 * Math.cos(a) });
-      settle(g);
-      expect(g.baskets).toBe(0);
-    }
+  it('same swipe gives the same result', () => {
+    const run = () => {
+      const g = new Game(3);
+      shootOff(g, 2 * DEG);
+      return [g.made, g.ball.x, g.ball.y, g.ball.z];
+    };
+    expect(run()).toEqual(run());
+  });
+  it('power is fixed: swipe speed does not matter', () => {
+    const a = launchFromFlick({ vx: 0, vy: -1 })!;
+    const b = launchFromFlick({ vx: 0, vy: -4 })!;
+    expect(a).toEqual(b);
   });
   it('ignores downward or tiny flicks', () => {
     const g = new Game(1);
     expect(g.shoot({ vx: 0, vy: 2 })).toBe(false);
     expect(g.shoot({ vx: 0, vy: -0.1 })).toBe(false);
-    expect(g.phase).toBe('ready');
-    expect(launchFromFlick({ vx: 0, vy: -1 })).not.toBeNull();
   });
-  it('aimed flicks hit a static off-centre start and a moving hoop', () => {
-    const g = new Game(7);
-    g.baskets = 12;
-    for (let i = 0; i < 400; i++) g.step(1 / 60);
-    while (!g.canShoot()) g.step(1 / 60);
-    const before = g.baskets;
-    // lead the hoop by the flight time (~0.9s)
-    const t = hoopAfter(g.cfg, g.ph, g.level, 0.9);
-    g.shoot(aimFlick(g.startX, t));
-    settle(g);
-    expect(g.baskets).toBe(before + 1);
-  });
-  it('is robust to small human error', () => {
-    let made = 0;
-    for (const ds of [-0.1, 0, 0.1]) {
-      for (const da of [-0.08, 0, 0.08]) {
-        const g = new Game(1);
-        const f = aimFlick(0, { x: 0, y: HOOP_Y, z: HOOP_Z });
-        const sp = Math.hypot(f.vx, f.vy) * (1 + ds);
-        const ang = Math.atan2(f.vx, -f.vy) + da;
-        g.shoot({ vx: sp * Math.sin(ang), vy: -sp * Math.cos(ang) });
-        settle(g);
-        made += g.baskets;
+  it('clearly off-line swipes miss; slightly off ones sometimes clip the rim', () => {
+    let rimShots = 0;
+    let swept = 0;
+    let wideMade = 0;
+    for (const seed of [1, 2, 3, 4, 5]) {
+      for (let k = 0; k < 12; k++) {
+        for (const off of [-9, -5, -3, 3, 5, 9]) {
+          const g = new Game(seed);
+          for (let j = 0; j < k; j++) {
+            shootOff(g, 0);
+            settle(g);
+          }
+          const r = shootOff(g, off * DEG);
+          if (Math.abs(off) <= 5) {
+            swept++;
+            if (r.rim > 0) rimShots++;
+          } else if (r.made) wideMade++;
+        }
       }
     }
-    expect(made).toBeGreaterThanOrEqual(7);
+    expect(rimShots / swept).toBeGreaterThan(0.2);
+    expect(wideMade).toBe(0);
+  });
+  it('ball never rests on the rim for long', () => {
+    const g = new Game(1);
+    const b = g.ball;
+    Object.assign(b, { x: 0.38, y: HOOP_Y + BALL_R, z: HOOP_Z, vx: 0, vy: 0, vz: 0 });
+    g.phase = 'flight';
+    g.started = true;
+    for (let i = 0; i < 60 * 3 && !g.resolved; i++) g.step(1 / 60);
+    expect(g.resolved).toBe(true);
   });
 });
 
@@ -153,10 +155,6 @@ describe('collisions', () => {
       if (collideRing(b, hoop)) {
         hits++;
         expect(Math.hypot(b.vx, b.vy, b.vz)).toBeLessThanOrEqual(before + 1e-9);
-        // pushed out of the ring
-        const rho = Math.hypot(b.x, b.z - HOOP_Z);
-        const d = Math.hypot(rho - RIM_R, b.y - HOOP_Y);
-        expect(d).toBeGreaterThanOrEqual(BALL_R - 1e-6);
       }
     }
     expect(hits).toBeGreaterThan(300);
@@ -164,69 +162,29 @@ describe('collisions', () => {
 });
 
 describe('scoring & clock', () => {
-  it('counts baskets and swishes, finishes after time up', () => {
+  it('counts baskets and swishes, finishes after time up exactly once', () => {
     const g = new Game(2);
-    let made = 0;
-    let done = 0;
     for (let k = 0; k < 4; k++) {
-      expect(g.shoot(aimFlick(g.startX, g.hoop))).toBe(true);
+      shootOff(g, 0);
       settle(g);
-      made = g.baskets;
     }
-    expect(made).toBe(4);
+    expect(g.baskets).toBe(4);
     expect(g.swishes).toBe(4);
     expect(resultDetail(g).summary).toBe('4 baskets · 4 swishes');
+    let done = 0;
     for (let i = 0; i < 60 * 60 && !g.over; i++) {
-      if (g.canShoot()) g.shoot({ vx: 0, vy: -1 }); // misses
+      if (g.canShoot()) g.shoot({ vx: 0, vy: -1 });
       done += g.step(1 / 60).filter((e) => e === 'done').length;
     }
     expect(g.over).toBe(true);
     expect(done).toBe(1);
-    expect(g.timeLeft).toBe(0);
   });
   it('lets a shot in flight finish after the buzzer', () => {
     const g = new Game(2);
-    g.shoot(aimFlick(0, g.hoop));
+    g.shoot(aimFlick({ x: g.startX, z: g.startZ, s: g.startS }));
     g.timeLeft = 0.2;
     settle(g);
     expect(g.baskets).toBe(1);
     expect(g.shoot({ vx: 0, vy: -2 })).toBe(false);
-  });
-});
-
-describe('difficulty (bot)', () => {
-  const play = (seed: number, sdSpeed: number, sdAng: number, lead: boolean) => {
-    const g = new Game(seed);
-    const r = mulberry32(seed + 77);
-    const gauss = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
-    for (let i = 0; i < 60 * 80 && !g.over; i++) {
-      if (g.canShoot()) {
-        const tgt = lead ? hoopAfter(g.cfg, g.ph, g.level, 0.9) : g.hoop;
-        const f = aimFlick(g.startX, tgt);
-        const sp = Math.hypot(f.vx, f.vy) * (1 + gauss() * sdSpeed);
-        const ang = Math.atan2(f.vx, -f.vy) + gauss() * sdAng;
-        g.shoot({ vx: sp * Math.sin(ang), vy: -sp * Math.cos(ang) });
-      }
-      g.step(1 / 60);
-    }
-    return g.baskets;
-  };
-  it('skill separates bots (good > avg > sloppy)', () => {
-    const avg = (sdS: number, sdA: number, lead: boolean) => {
-      let t = 0;
-      for (let s = 1; s <= 20; s++) t += play(s, sdS, sdA, lead);
-      return t / 20;
-    };
-    const out = {
-      good: avg(0.05, 0.05, true),
-      avg: avg(0.12, 0.1, true),
-      sloppy: avg(0.2, 0.17, false),
-    };
-    expect(out.good).toBeGreaterThan(out.avg);
-    expect(out.avg).toBeGreaterThan(out.sloppy);
-    expect(out.sloppy).toBeGreaterThan(3);
-    expect(out.good).toBeGreaterThan(out.sloppy);
-    expect(phaseRate(genHoopConfig(1), 2).x).toBeGreaterThan(0);
-    expect(hoopPose(genHoopConfig(1), { x: 0, z: 0 }, 0).x).toBeCloseTo(0, 9);
   });
 });

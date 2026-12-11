@@ -2,7 +2,7 @@ import type { GameContext, GameModule } from '../../core/types';
 import { createStage, startLoop } from '../../core/canvas';
 import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
-import { BALL_Y0, Game, LEVEL1_AT, LEVEL2_AT, resultDetail } from './sim';
+import { BALL_Y0, Game, resultDetail } from './sim';
 import type { Flick } from './sim';
 import { ballScreen, createFX, makeCam, render, spawnMake, updateFX } from './render';
 
@@ -27,18 +27,13 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let samples: Sample[] = [];
   let downAt = { x: 0, y: 0 };
   let ballAge = 0;
+  let camX = game.startX;
   let time = 0;
   let finished = false;
   let lastHud = '';
 
   const pushHud = () => {
-    const status = !game.started
-      ? 'Flick up to shoot'
-      : game.baskets >= LEVEL2_AT
-        ? 'Hoop moving fast!'
-        : game.baskets >= LEVEL1_AT
-          ? 'Hoop moving!'
-          : `Hoop moves at ${LEVEL1_AT}`;
+    const status = !game.started ? 'Swipe up at the hoop' : `Shot ${game.shots}`;
     const hud = { timeLeft: Math.ceil(game.timeLeft - 1e-6), score: String(game.baskets), status };
     const key = `${hud.timeLeft}|${hud.score}|${hud.status}`;
     if (key === lastHud) return;
@@ -47,8 +42,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   };
 
   const nearBall = (x: number, y: number) => {
-    const cam = makeCam(stage.width, stage.height);
-    const b = ballScreen(cam, game.ball.x, BALL_Y0, 0);
+    const cam = makeCam(stage.width, stage.height, camX);
+    const b = ballScreen(cam, game.ball.x, BALL_Y0, game.ball.z);
     // generous: anywhere on/around the ball or in the lower part of the play area
     return Math.hypot(x - b.x, y - b.y) < b.r * 2.6 || (y > b.y - b.r * 1.5 && Math.abs(x - cam.cx) < cam.pw / 2);
   };
@@ -63,7 +58,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       first = samples[i];
     }
     const dt = Math.max(last.t - first.t, 12) / 1000;
-    const H = makeCam(stage.width, stage.height).ph;
+    const H = stage.height;
     return { vx: (last.x - first.x) / dt / H, vy: (last.y - first.y) / dt / H };
   };
 
@@ -107,7 +102,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     if (before !== 'ready' && game.phase === 'ready') ballAge = 0;
     else ballAge += dt;
     if (!game.canShoot()) drag.active = false;
-    const cam = makeCam(stage.width, stage.height);
+    camX += (game.startX - camX) * Math.min(1, dt * 9);
+    const cam = makeCam(stage.width, stage.height, camX);
     for (const e of events) {
       if (e === 'rim') {
         sfx.hit();

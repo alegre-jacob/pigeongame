@@ -9,7 +9,7 @@ import { mulberry32 } from '../../core/seed';
 // ---- world ----
 export const GRAVITY = 14;
 export const BALL_R = 0.15;
-export const RIM_R = 0.45;
+export const RIM_R = 0.38;
 export const HOOP_Y = 3.0;
 export const HOOP_Z = 4.5;
 export const BALL_Y0 = 1.0;
@@ -27,10 +27,14 @@ export const NET_DEPTH = 0.55;
 export const TIME_LIMIT = 45;
 export const RESET_SECS = 0.4;
 export const TIMEUP_SECS = 1.5;
-export const LEVEL1_AT = 5;
-export const LEVEL2_AT = 10;
-export const SHIFT_AT = 7;
-export const SHIFT_AMP = 0.45;
+/** Ball spawn range: lateral x is +-SPAWN_X, depth z in [SPAWN_Z0, SPAWN_Z1] (metres, relative to the old fixed spot). */
+export const SPAWN_X = 0.9;
+export const SPAWN_Z0 = -0.5;
+export const SPAWN_Z1 = 0.6;
+/** Min distance between consecutive spawns. */
+export const SPAWN_MIN_GAP = 0.6;
+/** Depth error (m) added per radian of swipe-angle error from the ideal line; sign is per-spawn. */
+export const DEPTH_K = 1.5;
 
 // ---- flick -> shot ----
 export const LAUNCH_ANGLE = (58 * Math.PI) / 180;
@@ -67,80 +71,62 @@ export function speedToReach(dist: number, height: number, y0 = BALL_Y0): number
 }
 export const PERFECT_V = speedToReach(HOOP_Z, HOOP_Y);
 
+export interface Spawn {
+  x: number;
+  z: number;
+  /** +1: off-line swipes overshoot (back rim / board), -1: they fall short (front rim). */
+  s: 1 | -1;
+}
+export const ORIGIN: Spawn = { x: 0, z: 0, s: 1 };
+export const HOOP: Vec3 = { x: 0, y: HOOP_Y, z: HOOP_Z };
+
+/** Deterministic per-seed spawn sequence; consecutive spawns are never near-identical. */
+export function genSpawns(seed: number, n = 160): Spawn[] {
+  const r = mulberry32((seed ^ 0x5b4a17) >>> 0);
+  const out: Spawn[] = [];
+  for (let i = 0; i < n; i++) {
+    let sp: Spawn = ORIGIN;
+    for (let tries = 0; tries < 30; tries++) {
+      sp = {
+        x: (r() * 2 - 1) * SPAWN_X,
+        z: SPAWN_Z0 + r() * (SPAWN_Z1 - SPAWN_Z0),
+        s: r() < 0.5 ? -1 : 1,
+      };
+      const p = out[i - 1];
+      if (!p || Math.hypot(sp.x - p.x, (sp.z - p.z) * 1.2) >= SPAWN_MIN_GAP) break;
+    }
+    out.push(sp);
+  }
+  return out;
+}
+
+/** Swipe angle (rad, from vertical) that points the ball straight at the hoop from a spawn. */
+export function idealAngle(sp: Spawn): number {
+  return Math.atan2(HOOP.x - sp.x, HOOP_Z - sp.z) / YAW_GAIN;
+}
+
 /**
- * Fixed-power shot: only the flick DIRECTION matters. The ball always leaves on the same
- * arc with exactly the power that carries it to the hoop's depth along the flicked heading,
- * so the lateral angle alone decides make or miss. Flick speed only has to clear MIN_FLICK.
+ * Fixed-power shot: only the swipe DIRECTION matters. The ball leaves on a fixed arc with the
+ * power that carries it to the hoop's depth along that heading. A swipe off the ideal line by
+ * delta also adds a depth error of +-DEPTH_K*|delta| (spawn-dependent sign), so slightly-off
+ * shots clip the front/back rim and clearly-off ones miss wide. Fully deterministic.
  */
-export function launchFromFlick(f: Flick): { vx: number; vy: number; vz: number } | null {
-  const sp = Math.hypot(f.vx, f.vy);
-  if (f.vy >= 0 || sp < MIN_FLICK) return null;
+export function launchFromFlick(f: Flick, sp: Spawn = ORIGIN): { vx: number; vy: number; vz: number } | null {
+  const speed = Math.hypot(f.vx, f.vy);
+  if (f.vy >= 0 || speed < MIN_FLICK) return null;
   const ang = clamp(Math.atan2(f.vx, -f.vy), -MAX_FLICK_ANGLE, MAX_FLICK_ANGLE);
   const yaw = ang * YAW_GAIN;
-  const v = speedToReach(HOOP_Z / Math.cos(yaw), HOOP_Y);
+  const dz = sp.s * DEPTH_K * Math.abs(ang - idealAngle(sp));
+  const dist = (HOOP_Z - sp.z + dz) / Math.cos(yaw);
+  const v = speedToReach(Math.max(1, dist), HOOP_Y);
   const vh = v * Math.cos(LAUNCH_ANGLE);
   return { vx: vh * Math.sin(yaw), vy: v * Math.sin(LAUNCH_ANGLE), vz: vh * Math.cos(yaw) };
 }
 
-/** The flick that sends the ball from (x0, BALL_Y0, 0) toward the centre of a rim at `target` (x only; depth is fixed). */
-export function aimFlick(x0: number, target: Vec3): Flick {
-  const yaw = Math.atan2(target.x - x0, HOOP_Z);
-  const ang = yaw / YAW_GAIN;
+/** The (perfect) flick that sends the ball from a spawn through the hoop centre. */
+export function aimFlick(sp: Spawn = ORIGIN, off = 0): Flick {
+  const ang = idealAngle(sp) + off;
   return { vx: PERFECT_SPEED * Math.sin(ang), vy: -PERFECT_SPEED * Math.cos(ang) };
-}
-
-// ---- hoop motion ----
-export interface HoopConfig {
-  pattern: 'glide' | 'brisk' | 'swoop';
-  ampX: number;
-  freqX: number;
-  ampZ: number;
-  freqZ: number;
-  phase0X: number;
-  phase0Z: number;
-  /** Per-shot ball start offsets in [-1, 1] (scaled by SHIFT_AMP once shifting starts). */
-  shifts: number[];
-}
-
-export function genHoopConfig(seed: number): HoopConfig {
-  const r = mulberry32((seed ^ 0xba5c37) >>> 0);
-  const pattern = (['glide', 'brisk', 'swoop'] as const)[Math.floor(r() * 3)];
-  const base = { glide: 0.8, brisk: 1.05, swoop: 0.9 }[pattern];
-  return {
-    pattern,
-    ampX: 0.7 + r() * 0.35,
-    freqX: base + r() * 0.25,
-    ampZ: pattern === 'swoop' ? 0.5 + r() * 0.15 : 0.25 + r() * 0.15,
-    freqZ: base * (0.6 + r() * 0.3),
-    phase0X: r() * Math.PI * 2,
-    phase0Z: r() * Math.PI * 2,
-    shifts: Array.from({ length: 80 }, () => r() * 2 - 1),
-  };
-}
-
-export interface HoopPhase {
-  x: number;
-  z: number;
-}
-export const levelTarget = (baskets: number) => (baskets >= LEVEL2_AT ? 2 : baskets >= LEVEL1_AT ? 1 : 0);
-
-/** Pure pose from accumulated phases and the (eased) difficulty level in [0, 2]. */
-export function hoopPose(cfg: HoopConfig, ph: HoopPhase, level: number): Vec3 {
-  const l1 = clamp(level, 0, 1);
-  const l2 = clamp(level - 1, 0, 1);
-  const ax = cfg.ampX * l1 * (1 + 0.2 * l2);
-  // The hoop only slides sideways: shot power is fixed, so depth never changes.
-  return { x: ax * Math.sin(ph.x + cfg.phase0X), y: HOOP_Y, z: HOOP_Z };
-}
-export const phaseRate = (cfg: HoopConfig, level: number) => {
-  const l2 = clamp(level - 1, 0, 1);
-  const m = 1 + 0.45 * l2;
-  return { x: cfg.freqX * m, z: cfg.freqZ * m };
-};
-/** Where the hoop will be after `dt` more seconds if the level stays put (for bots/tests). */
-export function hoopAfter(cfg: HoopConfig, ph: HoopPhase, level: number, dt: number): Vec3 {
-  const r = phaseRate(cfg, level);
-  return hoopPose(cfg, { x: ph.x + r.x * dt, z: ph.z + r.z * dt }, level);
 }
 
 // ---- collisions ----
@@ -196,7 +182,8 @@ export type GameEvent = 'shoot' | 'rim' | 'board' | 'make' | 'swish' | 'floor' |
 const SUB = 1 / 240;
 
 export class Game {
-  readonly cfg: HoopConfig;
+  readonly spawns: Spawn[];
+  readonly hoop: Vec3 = HOOP;
   baskets = 0;
   swishes = 0;
   shots = 0;
@@ -204,10 +191,12 @@ export class Game {
   started = false;
   phase: Phase = 'ready';
   phaseT = 0;
-  level = 0;
-  ph: HoopPhase = { x: 0, z: 0 };
-  hoop: Vec3;
   startX = 0;
+  startZ = 0;
+  startS: 1 | -1 = 1;
+  rimShake = 0;
+  rimT = 0;
+  restT = 0;
   ball: Ball;
   touched = false;
   made = false;
@@ -218,13 +207,20 @@ export class Game {
   netT = 0;
 
   constructor(seed: number) {
-    this.cfg = genHoopConfig(seed);
-    this.hoop = hoopPose(this.cfg, this.ph, 0);
+    this.spawns = genSpawns(seed);
+    this.applySpawn(0);
     this.ball = this.restBall();
   }
 
+  private applySpawn(i: number) {
+    const sp = this.spawns[i % this.spawns.length];
+    this.startX = sp.x;
+    this.startZ = sp.z;
+    this.startS = sp.s;
+  }
+
   private restBall(): Ball {
-    return { x: this.startX, y: BALL_Y0, z: 0, vx: 0, vy: 0, vz: 0 };
+    return { x: this.startX, y: BALL_Y0, z: this.startZ, vx: 0, vy: 0, vz: 0 };
   }
 
   canShoot() {
@@ -234,11 +230,12 @@ export class Game {
   /** Release a flick. Returns false (ball stays put) if it's not an upward, strong-enough flick. */
   shoot(f: Flick): boolean {
     if (!this.canShoot()) return false;
-    const l = launchFromFlick(f);
+    const l = launchFromFlick(f, { x: this.startX, z: this.startZ, s: this.startS });
     if (!l) return false;
     this.started = true;
     this.shots++;
-    this.ball = { x: this.startX, y: BALL_Y0, z: 0, ...l };
+    this.ball = { x: this.startX, y: BALL_Y0, z: this.startZ, ...l };
+    this.restT = 0;
     this.touched = false;
     this.made = false;
     this.resolved = false;
@@ -250,15 +247,10 @@ export class Game {
 
   step(dt: number): GameEvent[] {
     const ev: GameEvent[] = [];
-    // hoop
-    const tl = levelTarget(this.baskets);
-    this.level += clamp(tl - this.level, -dt, dt); // eases at 1 level/sec
-    const rate = phaseRate(this.cfg, this.level);
-    this.ph.x += rate.x * dt;
-    this.ph.z += rate.z * dt;
-    this.hoop = hoopPose(this.cfg, this.ph, this.level);
     this.netSway *= Math.exp(-2.2 * dt);
     this.netT += dt;
+    this.rimT += dt;
+    this.rimShake *= Math.exp(-5 * dt);
     // clock
     if (this.started && this.phase !== 'timeup' && this.phase !== 'done') this.timeLeft = Math.max(0, this.timeLeft - dt);
     this.phaseT += dt;
@@ -280,8 +272,7 @@ export class Game {
   }
 
   private nextBall() {
-    const n = this.baskets;
-    this.startX = n >= SHIFT_AT ? this.cfg.shifts[(this.shots + n) % this.cfg.shifts.length] * SHIFT_AMP : 0;
+    this.applySpawn(this.shots);
     this.ball = this.restBall();
     this.phase = 'ready';
     this.phaseT = 0;
@@ -308,6 +299,9 @@ export class Game {
 
       if (Math.abs(b.y - this.hoop.y) < BALL_R + 0.05 && collideRing(b, this.hoop)) {
         if (live && !this.touched) this.touched = true;
+        this.rimShake = 1;
+        this.rimT = 0;
+        this.netSway = Math.max(this.netSway, 0.3);
         ev.push('rim');
       }
       if (collideBoard(b, this.hoop)) {
@@ -327,13 +321,26 @@ export class Game {
         b.vz *= damp;
         b.vy *= Math.exp(-1.4 * h);
       }
+      // a ball balanced on the rim gets nudged off after ~0.8s
+      if (!this.made && Math.abs(b.y - this.hoop.y) < BALL_R + 0.12 && Math.hypot(b.vx, b.vy, b.vz) < 0.9) {
+        this.restT += h;
+        if (this.restT > 0.8) {
+          const dx = b.x - this.hoop.x;
+          const dz = b.z - this.hoop.z;
+          const d = Math.hypot(dx, dz) || 1;
+          b.vx += (dx / d) * 1.2;
+          b.vz += (dz / d) * 1.2;
+          b.vy -= 0.5;
+          this.restT = 0;
+        }
+      } else this.restT = 0;
       if (b.z > WALL_Z - BALL_R && b.vz > 0) {
         b.z = WALL_Z - BALL_R;
         b.vz *= -0.4;
       }
       if (b.y < BALL_R && b.vy < 0) {
         b.y = BALL_R;
-        if (b.vy < -1.5 ) ev.push('floor');
+        if (b.vy < -1.5) ev.push('floor');
         b.vy = -b.vy * REST_FLOOR;
         b.vx *= 0.85;
         b.vz *= 0.85;

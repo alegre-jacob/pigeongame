@@ -28,12 +28,14 @@ export interface Cam {
   ph: number;
   w: number;
   h: number;
+  /** World x the camera is centred on (follows the ball's spawn). */
+  camX: number;
 }
-export function makeCam(w: number, h: number): Cam {
+export function makeCam(w: number, h: number, camX = 0): Cam {
   const pw = Math.min(w, h * 0.64);
   const s = Math.min(pw / 360, h / 640);
   const oy = (h - 640 * s) / 2;
-  return { s, f: F0 * s, cx: w / 2, cy0: oy + CY0 * s, ox: (w - pw) / 2, pw, ph: h, w, h };
+  return { s, f: F0 * s, cx: w / 2, cy0: oy + CY0 * s, ox: (w - pw) / 2, pw, ph: h, w, h, camX };
 }
 export interface P2 {
   x: number;
@@ -42,7 +44,7 @@ export interface P2 {
 }
 export function project(c: Cam, x: number, y: number, z: number): P2 {
   const k = c.f / (z - CAM.z);
-  return { x: c.cx + x * k, y: c.cy0 - (y - CAM.y) * k, k };
+  return { x: c.cx + (x - c.camX) * k, y: c.cy0 - (y - CAM.y) * k, k };
 }
 export const ballScreen = (c: Cam, x: number, y: number, z: number) => {
   const p = project(c, x, y, z);
@@ -136,6 +138,12 @@ function quad(ctx: CanvasRenderingContext2D, pts: P2[]) {
   ctx.closePath();
 }
 
+/** Hoop pose with a quick vertical rattle after rim contact. */
+function shaken(game: Game): Vec3 {
+  const a = game.rimShake * 0.035 * Math.sin(game.rimT * 55);
+  return { x: game.hoop.x, y: game.hoop.y + a, z: game.hoop.z };
+}
+
 function drawBackground(ctx: CanvasRenderingContext2D, v: View) {
   const { cam } = v;
   const { w, h, s } = cam;
@@ -146,7 +154,7 @@ function drawBackground(ctx: CanvasRenderingContext2D, v: View) {
   // wall panels
   ctx.fillStyle = WALL_DARK;
   const pwid = 90 * s;
-  for (let x = cam.cx - pwid * 6; x < w + pwid; x += pwid * 2) ctx.fillRect(x, 0, pwid, wallY);
+  for (let x = cam.cx - pwid * 6 - ((cam.camX * 40 * s) % (pwid * 2)); x < w + pwid; x += pwid * 2) ctx.fillRect(x, 0, pwid, wallY);
   // padding band at base of wall
   ctx.fillStyle = C.grape;
   ctx.fillRect(0, wallY - 22 * s, w, 22 * s);
@@ -210,7 +218,7 @@ function drawBackground(ctx: CanvasRenderingContext2D, v: View) {
 
 function drawBoard(ctx: CanvasRenderingContext2D, v: View) {
   const { cam, game } = v;
-  const hp = game.hoop;
+  const hp = shaken(game);
   const zb = boardZ(hp);
   const x0 = hp.x - BOARD_W / 2;
   const x1 = hp.x + BOARD_W / 2;
@@ -234,7 +242,7 @@ function drawBoard(ctx: CanvasRenderingContext2D, v: View) {
   quad(ctx, body);
   fillStroke(ctx, '#FFFFFF', 4);
   // target square
-  const inner = corners(hp.x - 0.4, hp.x + 0.4, hp.y - 0.05, hp.y + 0.6);
+  const inner = corners(hp.x - 0.33, hp.x + 0.33, hp.y - 0.05, hp.y + 0.55);
   quad(ctx, inner);
   ctx.lineWidth = 4;
   ctx.strokeStyle = C.coral;
@@ -265,7 +273,7 @@ function strokePts(ctx: CanvasRenderingContext2D, pts: P2[]) {
 /** Rim half: far = the side away from the camera (behind the ball), near = in front. */
 function drawRimHalf(ctx: CanvasRenderingContext2D, v: View, far: boolean) {
   const { cam, game } = v;
-  const pts = far ? ringPts(cam, game.hoop, 0, Math.PI) : ringPts(cam, game.hoop, Math.PI, TAU);
+  const pts = far ? ringPts(cam, shaken(game), 0, Math.PI) : ringPts(cam, shaken(game), Math.PI, TAU);
   const w = 7 * cam.s;
   ctx.strokeStyle = INK;
   ctx.lineWidth = w + 5;
@@ -277,7 +285,7 @@ function drawRimHalf(ctx: CanvasRenderingContext2D, v: View, far: boolean) {
 
 function drawBracket(ctx: CanvasRenderingContext2D, v: View) {
   const { cam, game } = v;
-  const hp = game.hoop;
+  const hp = shaken(game);
   const a = project(cam, hp.x, hp.y, hp.z + RIM_R);
   const b = project(cam, hp.x, hp.y - 0.04, boardZ(hp));
   ctx.strokeStyle = INK;
@@ -294,7 +302,7 @@ function drawBracket(ctx: CanvasRenderingContext2D, v: View) {
 
 function drawNet(ctx: CanvasRenderingContext2D, v: View) {
   const { cam, game } = v;
-  const hp = game.hoop;
+  const hp = shaken(game);
   const SEG = 12;
   const ROWS = 5;
   const sway = game.netSway * Math.sin(game.netT * 16) * Math.exp(-game.netT * 1.2);
@@ -426,7 +434,7 @@ function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
 function drawHint(ctx: CanvasRenderingContext2D, v: View) {
   const { cam } = v;
   const s = cam.s;
-  const b = ballScreen(cam, v.game.ball.x, BALL_Y0, 0);
+  const b = ballScreen(cam, v.game.ball.x, BALL_Y0, v.game.ball.z);
   const ph = (v.t * 1.3) % 1;
   const len = 120 * s;
   const y0 = b.y - b.r - 14 * s;
