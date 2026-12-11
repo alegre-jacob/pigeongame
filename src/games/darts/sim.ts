@@ -1,5 +1,5 @@
 /**
- * Pure darts simulation: board geometry + scoring, seeded sway/draft, flick mapping.
+ * Pure darts simulation: board geometry + scoring and the swipe → landing mapping.
  *
  * Coordinates are board millimetres: board centre (0,0), +x right, +y UP. Everything the
  * renderer needs is scaled from these, so the maths is independent of screen size.
