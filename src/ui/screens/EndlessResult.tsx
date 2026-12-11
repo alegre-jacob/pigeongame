@@ -4,6 +4,8 @@ import { sfx } from '../../core/audio';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { SLOT_TONES } from './Home';
+import { Icon } from '../components/Icon';
+import { GameIcon } from '../components/GameIcon';
 
 interface Props {
   meta: GameMeta;
@@ -33,7 +35,7 @@ export function EndlessResult({ meta, score, detail, newBest, best, onAgain, onM
       <div className="result-body">
         <div className="result-head pop-in">
           <div className={`result-emoji bg-${SLOT_TONES[0]}`} aria-hidden="true">
-            {meta.emoji}
+            <GameIcon id={meta.id} size={46} />
           </div>
           <div>
             <p className="eyebrow">{meta.name}</p>
@@ -44,7 +46,9 @@ export function EndlessResult({ meta, score, detail, newBest, best, onAgain, onM
 
         <Card className="rank-card">
           {newBest ? (
-            <div className="rank-cheer pop-in">New best! 🎉</div>
+            <div className="rank-cheer new-best pop-in">
+              <Icon name="trophy" /> New best!
+            </div>
           ) : (
             <div className="rank-cheer">Your best: {best != null ? meta.formatScore(best) : '—'}</div>
           )}
@@ -63,10 +67,10 @@ export function EndlessResult({ meta, score, detail, newBest, best, onAgain, onM
       </div>
 
       <div className="result-cta">
-        <Button size="lg" block variant="coral" onClick={onAgain}>
+        <Button size="lg" block variant="coral" sound="none" icon={<Icon name="replay" />} onClick={onAgain}>
           Play again
         </Button>
-        <Button variant="white" block onClick={onMenu}>
+        <Button variant="white" block sound="back" icon={<Icon name="back" />} onClick={onMenu}>
           Back to Endless
         </Button>
       </div>

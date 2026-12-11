@@ -4,6 +4,8 @@ import { haptic } from '../../core/audio';
 import { Button, IconButton } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { ProgressPips } from '../components/ProgressPips';
+import { Icon } from '../components/Icon';
+import { GameIcon } from '../components/GameIcon';
 
 /** How long to let the game's own end animation play before moving on. */
 export const FINISH_DELAY_MS = 1200;
@@ -103,11 +105,11 @@ export function Play({ meta, index, total, done, seed, onFinish, onQuit, endless
     <div className="screen play">
       <header className="play-bar">
         <div className="play-bar-row">
-          <IconButton aria-label="Quit game" className="quit-btn" onClick={() => setConfirmQuit(true)} disabled={finished}>
-            ✕
+          <IconButton aria-label="Quit game" className="quit-btn" sound="back" onClick={() => setConfirmQuit(true)} disabled={finished}>
+            <Icon name="close" size={20} strokeWidth={2.75} />
           </IconButton>
           <div className="play-title">
-            <span aria-hidden="true">{meta.emoji}</span> {meta.name}
+            <GameIcon id={meta.id} size={24} /> {meta.name}
           </div>
           {endless ? <span className="bar-spacer" /> : <ProgressPips total={total} current={index} done={done} size="sm" />}
         </div>
@@ -118,7 +120,7 @@ export function Play({ meta, index, total, done, seed, onFinish, onQuit, endless
           <div className="hud-status">{hud.status ?? ''}</div>
           {t != null && (
             <div className={`hud-timer${urgent ? ' urgent' : ''}`} aria-label="Time left">
-              ⏱ {fmtClock(t)}
+              <Icon name="clock" size={18} /> {fmtClock(t)}
             </div>
           )}
         </div>
@@ -142,10 +144,10 @@ export function Play({ meta, index, total, done, seed, onFinish, onQuit, endless
         onClose={closeModal}
         actions={
           <>
-            <Button variant="white" onClick={closeModal}>
+            <Button variant="white" sound="back" onClick={closeModal}>
               Keep playing
             </Button>
-            <Button variant="coral" onClick={onQuit}>
+            <Button variant="coral" sound="back" onClick={onQuit}>
               Quit
             </Button>
           </>

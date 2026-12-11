@@ -1,4 +1,5 @@
 import type { GameRecord } from '../services/storage';
+import type { IconName } from './components/Icon';
 import { MIN_LIVE_FOR_CURVE } from '../services/scores';
 
 /** Fun bird-themed rank titles by overall Pigeon Score band, plus shared colour helpers. */
@@ -6,19 +7,20 @@ import { MIN_LIVE_FOR_CURVE } from '../services/scores';
 export interface RankTitle {
   min: number;
   title: string;
-  emoji: string;
+  /** Small SVG badge shown next to the title. */
+  icon: IconName;
   blurb: string;
 }
 
 export const RANK_TITLES: RankTitle[] = [
-  { min: 95, title: 'Golden Pigeon', emoji: '👑', blurb: 'Legend of the plaza. Statues are made of you.' },
-  { min: 85, title: 'Sky Captain', emoji: '🛩️', blurb: 'Cruising high above the flock.' },
-  { min: 75, title: 'Homing Hero', emoji: '🧭', blurb: 'Always finds the way to the top.' },
-  { min: 62, title: 'Rooftop Regular', emoji: '🏙️', blurb: 'Great view from up here.' },
-  { min: 50, title: 'Plaza Strutter', emoji: '😎', blurb: 'Head bobbing with confidence.' },
-  { min: 35, title: 'Breadcrumb Bandit', emoji: '🥖', blurb: 'Snatching points wherever they fall.' },
-  { min: 20, title: 'Puddle Paddler', emoji: '💧', blurb: 'Finding your feet. Webbed or not.' },
-  { min: 0, title: 'Fledgling', emoji: '🐣', blurb: 'Everybody starts in the nest.' },
+  { min: 95, title: 'Golden Pigeon', icon: 'crown', blurb: 'Legend of the plaza. Statues are made of you.' },
+  { min: 85, title: 'Sky Captain', icon: 'wing', blurb: 'Cruising high above the flock.' },
+  { min: 75, title: 'Homing Hero', icon: 'compass', blurb: 'Always finds the way to the top.' },
+  { min: 62, title: 'Rooftop Regular', icon: 'roof', blurb: 'Great view from up here.' },
+  { min: 50, title: 'Plaza Strutter', icon: 'star', blurb: 'Head bobbing with confidence.' },
+  { min: 35, title: 'Breadcrumb Bandit', icon: 'bread', blurb: 'Snatching points wherever they fall.' },
+  { min: 20, title: 'Puddle Paddler', icon: 'drop', blurb: 'Finding your feet. Webbed or not.' },
+  { min: 0, title: 'Fledgling', icon: 'egg', blurb: 'Everybody starts in the nest.' },
 ];
 
 export function rankTitle(score: number): RankTitle {

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { isMuted, setMuted, sfx } from '../../core/audio';
+import { Icon } from './Icon';
 import { IconButton } from './Button';
 
 export function MuteToggle() {
@@ -8,14 +9,16 @@ export function MuteToggle() {
     <IconButton
       aria-label={muted ? 'Unmute sound' : 'Mute sound'}
       aria-pressed={muted}
+      sound="none"
       onClick={() => {
         const m = !muted;
+        if (m) sfx.click(); // last pop before going quiet
         setMuted(m);
         set(m);
-        if (!m) sfx.select(4);
+        if (!m) sfx.click();
       }}
     >
-      {muted ? '🔇' : '🔊'}
+      <Icon name={muted ? 'mute' : 'sound'} size={22} />
     </IconButton>
   );
 }

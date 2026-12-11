@@ -225,7 +225,7 @@ function Game({ initial }: { initial: RunState }) {
       url: siteUrl(),
     });
     const outcome = await shareText(text);
-    if (outcome === 'copied') showToast('Copied! Paste it to your flock 🐦');
+    if (outcome === 'copied') showToast('Copied! Paste it to your flock.');
     else if (outcome === 'failed') showToast("Couldn't share. Try a screenshot!");
   };
 

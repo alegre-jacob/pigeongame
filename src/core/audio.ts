@@ -103,6 +103,13 @@ export const sfx = {
   bad: () => tone(200, 0.15, 'sawtooth', 0.06, 120),
   hit: () => tone(140, 0.08, 'square', 0.12, 60),
   whoosh: () => tone(300, 0.25, 'sine', 0.08, 900),
+  /** UI: soft "pop" for buttons, cards and toggles. */
+  click: () => {
+    tone(620, 0.05, 'sine', 0.09, 900);
+    setTimeout(() => tone(1240, 0.03, 'triangle', 0.03), 12);
+  },
+  /** UI: slightly lower, falling pop for back / close / cancel. */
+  back: () => tone(700, 0.07, 'sine', 0.08, 380),
   done: () => {
     [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.18, 'triangle', 0.12), i * 90));
   },

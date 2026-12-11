@@ -99,7 +99,9 @@
 .btn-ghost { --btn-bg: transparent; --btn-fg: var(--ink); border-color: transparent; box-shadow: none; padding: 0 8px; }
 .btn-ghost:active:not(:disabled) { transform: none; opacity: .7; }
 .btn-coral, .btn-teal, .btn-sky, .btn-grape { text-shadow: 0 2px 0 rgba(31, 37, 68, .25); }
-.btn-icon { font-size: 1.05em; }
+.btn-icon { display: inline-flex; align-items: center; }
+.btn-icon .icon { width: 1.15em; height: 1.15em; }
+.icon { flex: none; display: inline-block; vertical-align: middle; }
 
 .icon-btn {
   width: 44px;
@@ -489,8 +491,29 @@
 .flight-pct.tier-teal, .flight-pct.tier-coral { color: #fff; }
 .flight-pct.tier-sun { color: var(--ink); }
 .flight-labels { display: grid; grid-template-columns: repeat(3, 1fr); padding-top: 8px; }
-.flight-label { min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1px; }
-.flight-emoji { font-size: 20px; line-height: 1.1; }
+.flight-label {
+  min-width: 0;
+  min-height: 64px;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  gap: 2px;
+  margin: 0 2px;
+  padding: 4px 2px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  text-align: center;
+  cursor: pointer;
+  font-family: var(--font-body);
+  touch-action: manipulation;
+  transition: background 150ms, transform 90ms;
+}
+.flight-label:hover { background: rgba(255, 194, 60, .12); }
+.flight-label:active { transform: translateY(2px); }
+.flight-label.is-open { background: rgba(255, 194, 60, .25); }
+.flight-label:focus-visible, .flight-col:focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
+.flight-game-icon { margin-bottom: 1px; }
+.flight-detail-head { display: inline-flex; align-items: center; gap: 6px; }
 .flight-name { font: 600 14px/1.15 var(--font-display); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flight-raw { font-size: 12px; font-weight: 800; color: var(--ink-soft); white-space: nowrap; }
 .flight-detail { border-top: 2px dashed var(--line); padding-top: 8px; font-weight: 800; }
@@ -593,3 +616,19 @@
 .endless-card:active { transform: translateY(2px); }
 .endless-how { font-size: 13px; line-height: 1.35; color: var(--ink-soft); font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .home-endless { display: flex; justify-content: center; }
+
+/* ---------- icons ---------- */
+.game-emoji .game-icon, .intro-emoji .game-icon, .result-emoji .game-icon { display: block; }
+.play-title { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.play-title .game-icon { flex: none; }
+.hud-timer { display: inline-flex; align-items: center; gap: 4px; }
+.done-check { display: inline-flex; align-items: center; gap: 3px; }
+.streak-chip .flame-icon { color: var(--ink); }
+.streak-chip.streak-on .flame-icon { color: var(--coral); }
+.streak-big { display: inline-flex; align-items: center; gap: 6px; }
+.streak-big .flame-icon { color: var(--coral); }
+.rank-badge { display: inline-flex; align-items: center; gap: 8px; }
+.rank-icon { color: var(--grape); }
+.new-best { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); }
+.new-best .icon { color: var(--sun); stroke: var(--ink); }
+.pip .icon { color: #fff; }

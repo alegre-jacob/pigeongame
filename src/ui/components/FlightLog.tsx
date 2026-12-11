@@ -4,6 +4,8 @@ import type { GameRecord } from '../../services/storage';
 import { prefersReducedMotion } from '../hooks';
 import { beatPct, flightTier } from '../ranks';
 import { flightY } from './curve';
+import { GameIcon } from './GameIcon';
+import { uiTap } from '../sound';
 
 const PLOT_H = 168;
 const GRID = [25, 50, 75];
@@ -41,6 +43,10 @@ export function FlightLog({ lineup, records }: Props) {
   }, []);
 
   const openStats = open != null ? records[open]?.detail?.stats ?? [] : [];
+  const toggle = (i: number) => {
+    uiTap();
+    setOpen((cur) => (cur === i ? null : i));
+  };
 
   return (
     <section className="flight card" aria-label="Flight log">
@@ -72,7 +78,9 @@ export function FlightLog({ lineup, records }: Props) {
                   className={`flight-col${open === i ? ' is-open' : ''}`}
                   aria-label={`${g.name}: beat ${beatPct(p)}% of players`}
                   aria-expanded={open === i}
-                  onClick={() => setOpen(open === i ? null : i)}
+                  aria-controls="flight-detail"
+                  tabIndex={-1 /* the label button below is the keyboard target */}
+                  onClick={() => toggle(i)}
                 >
                   <span
                     className={`flight-line tier-${tier}`}
@@ -88,21 +96,27 @@ export function FlightLog({ lineup, records }: Props) {
           </div>
           <div className="flight-labels">
             {lineup.map((g, i) => (
-              <div key={g.id} className="flight-label">
-                <span className="flight-emoji" aria-hidden="true">
-                  {g.emoji}
-                </span>
+              <button
+                key={g.id}
+                type="button"
+                className={`flight-label${open === i ? ' is-open' : ''}`}
+                aria-expanded={open === i}
+                aria-controls="flight-detail"
+                aria-label={`${g.name}, ${records[i] ? g.formatScore(records[i]!.raw) : 'no score'}: beat ${beatPct(records[i]?.ranking?.percentile ?? 0)}% of players. Show details`}
+                onClick={() => toggle(i)}
+              >
+                <GameIcon id={g.id} size={26} className="flight-game-icon" />
                 <span className="flight-name">{g.name}</span>
                 <span className="flight-raw">{records[i] ? g.formatScore(records[i]!.raw) : '—'}</span>
-              </div>
+              </button>
             ))}
           </div>
         </div>
       </div>
       {open != null && (
-        <div className="flight-detail slide-up">
-          <b>
-            {lineup[open].emoji} {lineup[open].name}
+        <div id="flight-detail" className="flight-detail slide-up">
+          <b className="flight-detail-head">
+            <GameIcon id={lineup[open].id} size={22} /> {lineup[open].name}
           </b>
           {records[open]?.detail?.summary && <p>{records[open]!.detail!.summary}</p>}
           {openStats.map((s) => (
@@ -113,7 +127,7 @@ export function FlightLog({ lineup, records }: Props) {
           ))}
         </div>
       )}
-      <p className="fine flight-hint">Tap a column for details</p>
+      <p className="fine flight-hint">Tap a game for details</p>
     </section>
   );
 }

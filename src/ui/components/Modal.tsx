@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { uiTap } from '../sound';
 
 interface Props {
   open: boolean;
@@ -14,7 +15,10 @@ export function Modal({ open, title, children, actions, onClose }: Props) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        uiTap('back');
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
@@ -22,7 +26,11 @@ export function Modal({ open, title, children, actions, onClose }: Props) {
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onPointerDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        uiTap('back');
+        onClose();
+      }}>
       <div ref={ref} className="modal card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <h2 id="modal-title" className="modal-title">
           {title}

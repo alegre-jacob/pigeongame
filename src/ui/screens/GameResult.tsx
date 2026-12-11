@@ -9,6 +9,7 @@ import { Card } from '../components/Card';
 import { ProgressPips } from '../components/ProgressPips';
 import { pctColor } from '../ranks';
 import { SLOT_TONES } from './Home';
+import { GameIcon } from '../components/GameIcon';
 
 interface Props {
   meta: GameMeta;
@@ -57,7 +58,7 @@ export function GameResult({ meta, index, total, done, record, onNext }: Props) 
       <div className="result-body">
         <div className="result-head pop-in">
           <div className={`result-emoji bg-${SLOT_TONES[index % 3]}`} aria-hidden="true">
-            {meta.emoji}
+            <GameIcon id={meta.id} size={46} />
           </div>
           <div>
             <p className="eyebrow">{meta.name}</p>

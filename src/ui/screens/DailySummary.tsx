@@ -9,6 +9,7 @@ import { Countdown } from '../components/Countdown';
 import { FlightLog } from '../components/FlightLog';
 import { OverallCurve } from '../components/OverallCurve';
 import { useTween } from '../hooks';
+import { Icon } from '../components/Icon';
 import { isPriorBased, rankTitle } from '../ranks';
 
 interface Props {
@@ -40,8 +41,8 @@ export function DailySummary({ label, onPlayAgain, lineup, records, streak, maxS
   return (
     <div className="screen summary">
       <header className="bar">
-        <Button variant="ghost" size="sm" onClick={onHome}>
-          ← Home
+        <Button variant="ghost" size="sm" sound="back" icon={<Icon name="back" size={20} />} onClick={onHome}>
+          Home
         </Button>
         <span className="day-badge">{label}</span>
       </header>
@@ -55,7 +56,7 @@ export function DailySummary({ label, onPlayAgain, lineup, records, streak, maxS
           <OverallCurve score={overall} t={t} />
           <div className="score-better">{betterThanLabel(better)}</div>
           <div className="rank-badge">
-            <span aria-hidden="true">{rank.emoji}</span> {rank.title}
+            <Icon name={rank.icon} size={22} className="rank-icon" /> {rank.title}
           </div>
           <p className="rank-blurb">{rank.blurb}</p>
           {isPriorBased(records) && <p className="score-caption">Based on expected scores until enough players finish today.</p>}
@@ -65,18 +66,18 @@ export function DailySummary({ label, onPlayAgain, lineup, records, streak, maxS
 
         <div className="streak-row">
           <div className="streak-big">
-            <span aria-hidden="true">🔥</span> {streak} day streak
+            <Icon name="flame" size={22} className="flame-icon" /> {streak} day streak
           </div>
           <div className="fine">Best: {maxStreak}</div>
         </div>
       </div>
 
       <div className="summary-cta">
-        <Button size="lg" block variant="coral" icon="📣" onClick={onShare}>
+        <Button size="lg" block variant="coral" icon={<Icon name="share" />} onClick={onShare}>
           Share
         </Button>
         {onPlayAgain ? (
-          <Button size="lg" block variant="grape" onClick={onPlayAgain}>
+          <Button size="lg" block variant="grape" icon={<Icon name="replay" />} onClick={onPlayAgain}>
             Play again
           </Button>
         ) : (

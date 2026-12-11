@@ -1,6 +1,7 @@
 import type { DevOptions } from '../../services/dev';
 import { Button } from './Button';
 import { Modal } from './Modal';
+import { uiTap } from '../sound';
 
 interface Props {
   open: boolean;
@@ -12,7 +13,10 @@ interface Props {
 
 function Toggle({ label, hint, checked, onToggle }: { label: string; hint: string; checked: boolean; onToggle: () => void }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} className="dev-toggle" onClick={onToggle}>
+    <button type="button" role="switch" aria-checked={checked} className="dev-toggle" onClick={() => {
+        uiTap();
+        onToggle();
+      }}>
       <span className="dev-toggle-text">
         <b>{label}</b>
         <small>{hint}</small>

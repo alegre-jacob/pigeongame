@@ -2,6 +2,9 @@ import type { GameMeta } from '../../core/types';
 import type { EndlessStats } from '../../services/endless';
 import { Button, IconButton } from '../components/Button';
 import { SLOT_TONES } from './Home';
+import { Icon } from '../components/Icon';
+import { GameIcon } from '../components/GameIcon';
+import { uiTap } from '../sound';
 
 interface Props {
   games: GameMeta[];
@@ -14,8 +17,8 @@ export function EndlessMenu({ games, stats, onPick, onHome }: Props) {
   return (
     <div className="screen endless">
       <header className="bar">
-        <IconButton aria-label="Back to home" onClick={onHome}>
-          ←
+        <IconButton aria-label="Back to home" sound="back" onClick={onHome}>
+          <Icon name="back" size={22} />
         </IconButton>
         <h1 className="endless-title">Endless</h1>
         <span className="bar-spacer" />
@@ -27,9 +30,12 @@ export function EndlessMenu({ games, stats, onPick, onHome }: Props) {
           const st = stats[g.id];
           return (
             <li key={g.id} className="slide-up" style={{ animationDelay: `${60 + i * 60}ms` }}>
-              <button type="button" className="endless-card card" onClick={() => onPick(g.id)} aria-label={`Play ${g.name} endless`}>
+              <button type="button" className="endless-card card" onClick={() => {
+                  uiTap();
+                  onPick(g.id);
+                }} aria-label={`Play ${g.name} endless`}>
                 <div className={`game-emoji bg-${SLOT_TONES[i % 3]}`} aria-hidden="true">
-                  {g.emoji}
+                  <GameIcon id={g.id} size={34} />
                 </div>
                 <div className="game-info">
                   <div className="game-name">{g.name}</div>
@@ -47,7 +53,7 @@ export function EndlessMenu({ games, stats, onPick, onHome }: Props) {
       </ul>
 
       <div className="home-cta">
-        <Button variant="white" block onClick={onHome}>
+        <Button variant="white" block sound="back" icon={<Icon name="home" />} onClick={onHome}>
           Back
         </Button>
       </div>

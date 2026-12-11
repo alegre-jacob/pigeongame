@@ -5,6 +5,8 @@ import { Button, IconButton } from '../components/Button';
 import { Countdown } from '../components/Countdown';
 import { MuteToggle } from '../components/MuteToggle';
 import { PigeonLogo } from '../components/PigeonLogo';
+import { Icon } from '../components/Icon';
+import { GameIcon } from '../components/GameIcon';
 import { beatPct, pctColor } from '../ranks';
 
 export const SLOT_TONES = ['coral', 'sky', 'grape'] as const;
@@ -37,13 +39,13 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
     <div className="screen home">
       <header className="home-top">
         <div className={`streak-chip${streak > 0 ? ' streak-on' : ''}`} aria-label={`${streak} day streak`}>
-          <span aria-hidden="true">🔥</span>
+          <Icon name="flame" size={22} className="flame-icon" />
           <b>{streak}</b>
         </div>
         {infinite && <span className="dev-badge">DEV</span>}
         <div className="home-top-right">
           <IconButton aria-label="Dev options" onClick={onOpenDev}>
-            ⚙️
+            <Icon name="settings" size={22} />
           </IconButton>
           <MuteToggle />
         </div>
@@ -69,7 +71,7 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
               style={{ animationDelay: `${80 + i * 70}ms` }}
             >
               <div className={`game-emoji bg-${SLOT_TONES[i % 3]}`} aria-hidden="true">
-                {g.emoji}
+                <GameIcon id={g.id} size={34} />
               </div>
               <div className="game-info">
                 <div className="game-name">{g.name}</div>
@@ -78,7 +80,9 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
               <div className="game-state">
                 {rec ? (
                   <>
-                    <span className="done-check">Done ✓</span>
+                    <span className="done-check">
+                      Done <Icon name="check" size={13} strokeWidth={3} />
+                    </span>
                     <span className="done-score">{g.formatScore(rec.raw)}</span>
                     {pct != null && (
                       <span className="done-top" style={{ color: pctColor(pct) }}>
@@ -100,7 +104,7 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
       <div className="home-cta">
         {again ? (
           <>
-            <Button size="lg" block variant="grape" onClick={onPlayAgain}>
+            <Button size="lg" block variant="grape" icon={<Icon name="replay" />} onClick={onPlayAgain}>
               Play again
             </Button>
             <Button variant="ghost" size="sm" onClick={onSeeResults}>
@@ -108,14 +112,14 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
             </Button>
           </>
         ) : (
-          <Button size="lg" block variant={complete ? 'teal' : 'coral'} onClick={onPlay}>
+          <Button size="lg" block variant={complete ? 'teal' : 'coral'} icon={<Icon name={complete ? 'chart' : 'play'} />} onClick={onPlay}>
             {cta}
           </Button>
         )}
       </div>
 
       <div className="home-endless">
-        <Button variant="ghost" size="sm" icon="♾️" onClick={onEndless}>
+        <Button variant="ghost" size="sm" icon={<Icon name="infinity" />} onClick={onEndless}>
           Endless mode
         </Button>
       </div>
