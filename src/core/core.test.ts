@@ -98,3 +98,23 @@ describe('overall distribution', () => {
     expect(betterThanLabel(100)).toBe("Better than 99% of today's players");
   });
 });
+
+describe('Pacific puzzle day', () => {
+  it('rolls over at midnight Pacific, not UTC', async () => {
+    const { todayKey, msToNextReset } = await import('./seed');
+    // 2026-12-11 23:30 PST = 2026-12-12 07:30 UTC
+    const late = new Date(Date.UTC(2026, 11, 12, 7, 30));
+    expect(todayKey(late)).toBe('2026-12-11');
+    expect(msToNextReset(late.getTime())).toBe(30 * 60_000);
+    // 00:00:01 PST next day
+    expect(todayKey(new Date(Date.UTC(2026, 11, 12, 8, 0, 1)))).toBe('2026-12-12');
+    // summer (PDT, UTC-7): 2026-07-01 23:00 PDT = 07-02 06:00 UTC
+    const summer = new Date(Date.UTC(2026, 6, 2, 6, 0));
+    expect(todayKey(summer)).toBe('2026-07-01');
+    expect(msToNextReset(summer.getTime())).toBe(60 * 60_000);
+    // DST start night (2027-03-14): from 01:00 PST Sunday, next midnight is Monday 00:00 PDT = 22h away
+    const dst = new Date(Date.UTC(2027, 2, 14, 9, 0));
+    expect(todayKey(dst)).toBe('2027-03-14');
+    expect(msToNextReset(dst.getTime())).toBe(22 * 3_600_000);
+  });
+});
