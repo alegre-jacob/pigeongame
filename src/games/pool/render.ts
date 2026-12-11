@@ -1,6 +1,7 @@
 import { roundRect, theme } from '../../core/theme';
 import { BALL_R, CORNER_GAP, POCKETS, SIDE_GAP, TABLE_H, TABLE_W } from './physics';
 import type { Group } from './table';
+import type { Ball } from './physics';
 
 const C = theme.color;
 const INK = C.ink;
@@ -171,7 +172,7 @@ export function drawTable(g: CanvasRenderingContext2D, L: Layout, called: number
 }
 
 /** Cartoon ball. (x,y) px centre, r px radius. */
-export function drawBall(g: CanvasRenderingContext2D, x: number, y: number, r: number, id: number, alpha = 1, spinAngle = 0) {
+export function drawBallFlat(g: CanvasRenderingContext2D, x: number, y: number, r: number, id: number, alpha = 1, spinAngle = 0) {
   g.save();
   g.globalAlpha = alpha;
   // soft drop shadow
@@ -336,7 +337,7 @@ export function drawGroupPill(g: CanvasRenderingContext2D, x: number, y: number,
   g.strokeStyle = INK;
   g.stroke();
   const icon = phaseEight ? 8 : group === 'solids' ? 3 : 11;
-  drawBall(g, x + 17, y + h / 2, 10, icon, 1);
+  drawBallFlat(g, x + 17, y + h / 2, 10, icon, 1);
   g.fillStyle = INK;
   g.font = `700 14px ${theme.font.display}`;
   g.textAlign = 'left';
@@ -364,7 +365,7 @@ export function drawTray(g: CanvasRenderingContext2D, L: Layout, own: number[], 
     const down = id === 8 ? eight === 'cleared' : !remaining.includes(id);
     const p = pop[id] ?? 0;
     const rr = r * (1 + p * 0.35);
-    if (down) drawBall(g, x, y, rr, id, 1);
+    if (down) drawBallFlat(g, x, y, rr, id, 1);
     else {
       g.beginPath();
       g.arc(x, y, r, 0, Math.PI * 2);
@@ -604,5 +605,151 @@ export function drawPrompt(g: CanvasRenderingContext2D, x: number, y: number, te
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(text, 0, 1);
+  g.restore();
+}
+
+type V3 = [number, number, number];
+
+/** Screen-space images of the ball's body axes (columns of the rotation matrix from the orientation quaternion). */
+function axesOf(b: Pick<Ball, 'qw' | 'qx' | 'qy' | 'qz'>): [V3, V3, V3] {
+  const { qw: w, qx: x, qy: y, qz: z } = b;
+  return [
+    [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)],
+    [2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)],
+    [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)],
+  ];
+}
+
+const N_CAP = 28;
+/**
+ * Path of the visible part of the spherical cap {p : p.a > d} projected onto the ball disc.
+ * Hidden boundary points are pushed to the rim, which yields the correct foreshortened ellipse / lune.
+ */
+function capPath(g: CanvasRenderingContext2D, x: number, y: number, r: number, a: V3, d: number): boolean {
+  const hx = Math.abs(a[0]) < 0.9 ? 1 : 0;
+  const hy = hx ? 0 : 1;
+  // e1 = normalize(a x h), e2 = a x e1
+  let e1: V3 = [a[1] * 0 - a[2] * hy, a[2] * hx - a[0] * 0, a[0] * hy - a[1] * hx];
+  const l = Math.hypot(e1[0], e1[1], e1[2]) || 1;
+  e1 = [e1[0] / l, e1[1] / l, e1[2] / l];
+  const e2: V3 = [a[1] * e1[2] - a[2] * e1[1], a[2] * e1[0] - a[0] * e1[2], a[0] * e1[1] - a[1] * e1[0]];
+  const rho = Math.sqrt(Math.max(0, 1 - d * d));
+  const pts: V3[] = [];
+  let front = 0;
+  for (let k = 0; k < N_CAP; k++) {
+    const t = (k / N_CAP) * Math.PI * 2;
+    const c = Math.cos(t) * rho;
+    const s = Math.sin(t) * rho;
+    const p: V3 = [d * a[0] + c * e1[0] + s * e2[0], d * a[1] + c * e1[1] + s * e2[1], d * a[2] + c * e1[2] + s * e2[2]];
+    if (p[2] > 0) front++;
+    pts.push(p);
+  }
+  g.beginPath();
+  if (front === 0) {
+    if (a[2] > d) {
+      g.arc(x, y, r, 0, Math.PI * 2);
+      return true;
+    }
+    return false;
+  }
+  pts.forEach((p, i) => {
+    let px2 = p[0];
+    let py2 = p[1];
+    if (p[2] < 0) {
+      const m = Math.hypot(px2, py2) || 1;
+      px2 /= m;
+      py2 /= m;
+    }
+    if (i === 0) g.moveTo(x + px2 * r, y + py2 * r);
+    else g.lineTo(x + px2 * r, y + py2 * r);
+  });
+  g.closePath();
+  return true;
+}
+
+const OCTA: V3[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+const BADGE_COS = 0.86;
+const BAND_SIN = 0.5;
+
+/**
+ * A rolling ball: markings are fixed points on the sphere, rotated by the integrated 3D orientation, and drawn as
+ * foreshortened shapes clipped to the ball under a fixed specular gloss (same look as the mini-golf ball).
+ */
+export function drawBall3D(
+  g: CanvasRenderingContext2D, x: number, y: number, r: number, id: number,
+  q: Pick<Ball, 'qw' | 'qx' | 'qy' | 'qz'>, alpha = 1,
+) {
+  const [X, Y, Z] = axesOf(q);
+  const col = ballColor(id);
+  g.save();
+  g.globalAlpha = alpha;
+  // ground shadow
+  g.fillStyle = 'rgba(31,37,68,0.28)';
+  g.beginPath();
+  g.ellipse(x + r * 0.1, y + r * 0.35, r * 0.95, r * 0.75, 0, 0, Math.PI * 2);
+  g.fill();
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fillStyle = id === 0 || isStripe(id) ? '#fff' : col;
+  g.fill();
+  g.save();
+  g.beginPath();
+  g.arc(x, y, r - 0.5, 0, Math.PI * 2);
+  g.clip();
+  if (isStripe(id)) {
+    // coloured band around the great circle perpendicular to body-Y, white caps beyond +-30 degrees
+    g.fillStyle = col;
+    g.fillRect(x - r, y - r, 2 * r, 2 * r);
+    g.fillStyle = '#fff';
+    if (capPath(g, x, y, r, Y, BAND_SIN)) g.fill();
+    if (capPath(g, x, y, r, [-Y[0], -Y[1], -Y[2]], BAND_SIN)) g.fill();
+  }
+  if (id === 0) {
+    for (const o of OCTA) {
+      const px2 = X[0] * o[0] + Y[0] * o[1] + Z[0] * o[2];
+      const py2 = X[1] * o[0] + Y[1] * o[1] + Z[1] * o[2];
+      const pz = X[2] * o[0] + Y[2] * o[1] + Z[2] * o[2];
+      if (pz <= 0.05) continue;
+      const dr = r * 0.2;
+      g.beginPath();
+      g.ellipse(x + px2 * r * 0.92, y + py2 * r * 0.92, dr * pz + 0.4, dr, Math.atan2(py2, px2), 0, Math.PI * 2);
+      g.fillStyle = `rgba(232,72,85,${0.35 + 0.6 * pz})`;
+      g.fill();
+    }
+  } else {
+    // number badges on +-Z of the body, with the digit foreshortened by the local tangent basis
+    for (const sgn of [1, -1]) {
+      const c: V3 = [Z[0] * sgn, Z[1] * sgn, Z[2] * sgn];
+      g.fillStyle = '#fff';
+      if (!capPath(g, x, y, r, c, BADGE_COS)) continue;
+      g.fill();
+      if (c[2] < 0.12) continue;
+      g.save();
+      g.globalAlpha = alpha * Math.min(1, (c[2] - 0.12) * 3);
+      g.transform(X[0] * sgn, X[1] * sgn, Y[0], Y[1], x + c[0] * r, y + c[1] * r);
+      g.fillStyle = INK;
+      g.font = `800 ${Math.max(7, r * 0.68)}px ${theme.font.display}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(String(id), 0, r * 0.04);
+      g.restore();
+    }
+  }
+  // soft shading and the fixed specular gloss (lighting does not roll)
+  const sh = g.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.15, x, y, r);
+  sh.addColorStop(0, 'rgba(31,37,68,0)');
+  sh.addColorStop(1, 'rgba(31,37,68,0.3)');
+  g.fillStyle = sh;
+  g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  g.beginPath();
+  g.arc(x - r * 0.32, y - r * 0.34, r * 0.24, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.fill();
+  g.restore();
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.lineWidth = 2;
+  g.strokeStyle = INK;
+  g.stroke();
   g.restore();
 }

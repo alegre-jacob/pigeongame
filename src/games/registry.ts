@@ -88,7 +88,7 @@ export const GAMES: GameMeta[] = [
     higherIsBetter: true,
     emoji: '🎱',
     howTo: 'One turn on a mid-game table. Drag to aim, pull the power handle down to shoot, tap the cue ball to add spin. Keep sinking your group; then call a pocket for the 8.',
-    prior: { mean: 1.2, sd: 1.1 },
+    prior: { mean: 1, sd: 1 },
     formatScore: (n) => `${fmt(n)} ball${n === 1 ? '' : 's'}`,
     load: () => import('./pool/index').then((m) => m.default),
   },

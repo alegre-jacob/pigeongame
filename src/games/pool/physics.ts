@@ -7,21 +7,32 @@
 export const TABLE_W = 100;
 export const TABLE_H = 200;
 export const BALL_R = 3;
-export const DT = 1 / 240;
-/** Cue-ball speed at 100% power (units/s). */
-export const VMAX = 330;
-/** Rolling deceleration (units/s^2). */
-export const ROLL_DECEL = 45;
-const G = 772;
+/** Fixed substep. Max ball speed ~950 u/s => <1 unit per step, so no tunnelling. */
+export const DT = 1 / 960;
+/** Cue-ball speed at 100% power (units/s). 1 unit ~ 9.5 mm, so ~9 m/s. */
+export const VMAX = 950;
+const VMIN = 40;
+/** gravity in units/s^2 (9.81 m/s^2 / 9.5 mm). */
+const G = 1033;
 const MU_SLIDE = 0.2;
-const E_BALL = 0.95;
-const E_RAIL = 0.76;
-const MU_RAIL = 0.4;
+const MU_ROLL = 0.012;
+/** Rolling deceleration (units/s^2), constant. */
+export const ROLL_DECEL = MU_ROLL * G;
+const E_BALL = 0.98;
+const E_RAIL = 0.78;
+const MU_RAIL = 0.2;
 const E_JAW = 0.5;
 export const JAW_R = 1.2;
+/** Cushion nose sits 0.4R above the ball centre: contact lever arm is 0.917R. */
+const NOSE_H = 0.4;
+const LEVER = Math.sqrt(1 - NOSE_H * NOSE_H);
 /** Rail ends: distance from a corner / from the side-pocket centre. */
 export const CORNER_GAP = 10;
 export const SIDE_GAP = 8;
+
+/** Power 0..1 -> cue-ball speed: fine control at the bottom, strong at the top. */
+export const powerToSpeed = (p: number) => VMIN + (VMAX - VMIN) * Math.min(1, Math.max(0, p)) ** 2;
+export const speedToPower = (v: number) => Math.sqrt(Math.min(1, Math.max(0, (v - VMIN) / (VMAX - VMIN))));
 
 export interface Pocket {
   x: number;
@@ -61,11 +72,18 @@ export interface Ball {
   y: number;
   vx: number;
   vy: number;
+  /** angular velocity (rad/s); contact slip = (vx - R*wy, vy + R*wx); z is the vertical axis (english) */
   wx: number;
   wy: number;
   wz: number;
+  /** orientation quaternion, integrated from the angular velocity (used for rendering) */
+  qw: number;
+  qx: number;
+  qy: number;
+  qz: number;
   pocketed: boolean;
   pocket: number;
+  mv: boolean;
 }
 
 export type PhysEvent =
@@ -83,6 +101,8 @@ export interface World {
   events: PhysEvent[];
   time: number;
   moving: boolean;
+  /** fastest ball speed after the last step (u/s) */
+  maxSpeed: number;
   shot: ShotLog;
 }
 
@@ -93,13 +113,29 @@ export interface Spin {
   y: number;
 }
 
-export function createWorld(cue: { x: number; y: number }, others: { id: number; x: number; y: number }[]): World {
-  const mk = (id: number, x: number, y: number): Ball => ({ id, x, y, vx: 0, vy: 0, wx: 0, wy: 0, wz: 0, pocketed: false, pocket: -1 });
+function mkBall(id: number, x: number, y: number): Ball {
+  // varied resting orientation so numbers/stripes are not all identical
+  const yaw = id * 1.7 + 0.4;
+  const tilt = 0.35 + (id % 3) * 0.12;
+  const cz = Math.cos(yaw / 2);
+  const sz = Math.sin(yaw / 2);
+  const cx = Math.cos(tilt / 2);
+  const sx = Math.sin(tilt / 2);
+  // q = qz(yaw) * qx(tilt)
   return {
-    balls: [mk(0, cue.x, cue.y), ...others.map((o) => mk(o.id, o.x, o.y))],
+    id, x, y, vx: 0, vy: 0, wx: 0, wy: 0, wz: 0,
+    qw: cz * cx, qx: cz * sx, qy: sz * sx, qz: sz * cx,
+    pocketed: false, pocket: -1, mv: false,
+  };
+}
+
+export function createWorld(cue: { x: number; y: number }, others: { id: number; x: number; y: number }[]): World {
+  return {
+    balls: [mkBall(0, cue.x, cue.y), ...others.map((o) => mkBall(o.id, o.x, o.y))],
     events: [],
     time: 0,
     moving: false,
+    maxSpeed: 0,
     shot: { firstContact: null, pocketed: [] },
   };
 }
@@ -108,22 +144,30 @@ export const ballById = (w: World, id: number) => w.balls.find((b) => b.id === i
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+/**
+ * Cue strike. Tip offset h = 0.6R*spin: omega = 5*v*h/(2R^2) = 1.5*spin*v/R.
+ * Centre hit = no spin (slides, then rolls). spin.y ~ +0.67 is natural roll at impact.
+ */
 export function shoot(w: World, angle: number, power: number, spin: Spin = { x: 0, y: 0 }) {
   const cue = w.balls[0];
-  const speed = VMAX * clamp(power, 0.03, 1);
+  const speed = powerToSpeed(Math.max(0.02, power));
   const dx = Math.cos(angle);
   const dy = Math.sin(angle);
   cue.vx = dx * speed;
   cue.vy = dy * speed;
   const b = clamp(spin.y, -1, 1);
   const s = clamp(spin.x, -1, 1);
-  const wa = (speed / BALL_R) * (b >= 0 ? 1 + 1.2 * b : 1 + 2.4 * b);
+  const wa = 1.5 * b * (speed / BALL_R);
   cue.wx = -dy * wa;
   cue.wy = dx * wa;
-  cue.wz = -s * 1.2 * (speed / BALL_R);
+  cue.wz = -s * 1.5 * (speed / BALL_R);
   w.shot = { firstContact: null, pocketed: [] };
   w.moving = true;
+  w.maxSpeed = speed;
 }
+
+/** Translational + rotational kinetic energy of one ball (per unit mass). */
+const keOf = (b: Ball) => 0.5 * (b.vx * b.vx + b.vy * b.vy) + 0.2 * BALL_R * BALL_R * (b.wx * b.wx + b.wy * b.wy + b.wz * b.wz);
 
 function advance(b: Ball) {
   const R = BALL_R;
@@ -131,7 +175,7 @@ function advance(b: Ball) {
   const uy = b.vy + R * b.wx;
   const us = Math.hypot(ux, uy);
   const sp = Math.hypot(b.vx, b.vy);
-  if (us > 0.4) {
+  if (us > 0.25) {
     // sliding: kinetic friction opposes the contact-point slip until it reaches zero
     const dec = 3.5 * MU_SLIDE * G * DT;
     const f = us > dec ? 1 : us / dec;
@@ -143,70 +187,104 @@ function advance(b: Ball) {
     const k = (2.5 / R) * a;
     b.wx -= dy * k;
     b.wy += dx * k;
+    b.mv = true;
   } else if (sp > 0) {
-    if (sp <= ROLL_DECEL * DT + 0.6) {
+    // rolling without slipping: small constant rolling resistance
+    if (sp <= 0.4) {
       b.vx = b.vy = b.wx = b.wy = 0;
+      b.mv = false;
     } else {
       const s = (sp - ROLL_DECEL * DT) / sp;
       b.vx *= s;
       b.vy *= s;
       b.wx = -b.vy / R;
       b.wy = b.vx / R;
+      b.mv = true;
     }
+  } else b.mv = false;
+  // vertical-axis spin decays slowly on its own
+  if (b.wz !== 0) {
+    const d = 3 * DT;
+    b.wz = Math.abs(b.wz) <= d ? 0 : (b.wz - Math.sign(b.wz) * d) * (1 - 0.25 * DT);
+    if (b.wz !== 0) b.mv = true;
   }
-  b.wz *= 1 - 1.2 * DT;
   b.x += b.vx * DT;
   b.y += b.vy * DT;
+  // orientation: q += 0.5*dt*(0,w)*q
+  const wx = b.wx;
+  const wy = b.wy;
+  const wz = b.wz;
+  if (wx !== 0 || wy !== 0 || wz !== 0) {
+    const h = 0.5 * DT;
+    const { qw, qx, qy, qz } = b;
+    let nw = qw + h * (-wx * qx - wy * qy - wz * qz);
+    let nx = qx + h * (wx * qw + wy * qz - wz * qy);
+    let ny = qy + h * (wy * qw + wz * qx - wx * qz);
+    let nz = qz + h * (wz * qw + wx * qy - wy * qx);
+    const n = 1 / Math.sqrt(nw * nw + nx * nx + ny * ny + nz * nz);
+    nw *= n;
+    nx *= n;
+    ny *= n;
+    nz *= n;
+    b.qw = nw;
+    b.qx = nx;
+    b.qy = ny;
+    b.qz = nz;
+  }
 }
 
 const inSideSeg = (y: number) => (y >= CORNER_GAP && y <= TABLE_H / 2 - SIDE_GAP) || (y >= TABLE_H / 2 + SIDE_GAP && y <= TABLE_H - CORNER_GAP);
 const inEndSeg = (x: number) => x >= CORNER_GAP && x <= TABLE_W - CORNER_GAP;
 
-/** Bounce off a rail. axis: which velocity component is the normal; sign: wall normal (into table); sig: english sign. */
-function railBounce(w: World, b: Ball, axis: 'x' | 'y', sign: number, sig: number) {
+/**
+ * Cushion impulse. (nx,ny) is the unit normal pointing into the table. The nose contacts the ball 0.4R above
+ * its centre, which exactly preserves natural roll; friction at the nose acts on the tangential velocity and
+ * the vertical-axis spin (english). Energy can never increase (clamped).
+ */
+function cushion(w: World, b: Ball, nx: number, ny: number) {
   const R = BALL_R;
-  if (axis === 'x') {
-    const vn = b.vx * sign;
-    if (vn >= 0) return;
-    const ux = b.vx - R * b.wy;
-    const slip = b.vy + sig * R * b.wz;
-    const jn = -(1 + E_RAIL) * vn;
-    b.vx = -E_RAIL * b.vx;
-    const dvt = -Math.sign(slip) * Math.min(MU_RAIL * jn, Math.abs(slip) / 3.5);
-    b.vy += dvt;
-    b.wz += sig * (2.5 / R) * dvt;
-    b.wy = (b.vx + E_RAIL * ux) / R;
-    w.events.push({ type: 'rail', id: b.id, speed: -vn });
-  } else {
-    const vn = b.vy * sign;
-    if (vn >= 0) return;
-    const uy = b.vy + R * b.wx;
-    const slip = b.vx + sig * R * b.wz;
-    const jn = -(1 + E_RAIL) * vn;
-    b.vy = -E_RAIL * b.vy;
-    const dvt = -Math.sign(slip) * Math.min(MU_RAIL * jn, Math.abs(slip) / 3.5);
-    b.vx += dvt;
-    b.wz += sig * (2.5 / R) * dvt;
-    b.wx = (-E_RAIL * uy - b.vy) / R;
-    w.events.push({ type: 'rail', id: b.id, speed: -vn });
+  const vn = b.vx * nx + b.vy * ny;
+  if (vn >= 0) return;
+  const k0 = keOf(b);
+  const e = -vn < 8 ? 0.2 : E_RAIL;
+  const J = -(1 + e) * vn;
+  const vt = -b.vx * ny + b.vy * nx;
+  const slip = vt - LEVER * R * b.wz;
+  const dvt = -Math.sign(slip) * Math.min(MU_RAIL * J, Math.abs(slip) / 3.1);
+  const dvx = J * nx - dvt * ny;
+  const dvy = J * ny + dvt * nx;
+  b.vx += dvx;
+  b.vy += dvy;
+  b.wx += -dvy / R;
+  b.wy += dvx / R;
+  b.wz -= (2.5 * LEVER * dvt) / R;
+  const k1 = keOf(b);
+  if (k1 > k0) {
+    const s = Math.sqrt(k0 / k1);
+    b.vx *= s;
+    b.vy *= s;
+    b.wx *= s;
+    b.wy *= s;
+    b.wz *= s;
   }
+  w.events.push({ type: 'rail', id: b.id, speed: -vn });
 }
 
 function walls(w: World, b: Ball) {
   const R = BALL_R;
   if (b.x < R && inSideSeg(b.y)) {
     b.x = R;
-    railBounce(w, b, 'x', 1, -1);
+    cushion(w, b, 1, 0);
   } else if (b.x > TABLE_W - R && inSideSeg(b.y)) {
     b.x = TABLE_W - R;
-    railBounce(w, b, 'x', -1, 1);
+    cushion(w, b, -1, 0);
   }
   if (b.y < R && inEndSeg(b.x)) {
     b.y = R;
-    railBounce(w, b, 'y', 1, 1);
+    cushion(w, b, 0, 1);
   } else if (b.y > TABLE_H - R && inEndSeg(b.x)) {
     b.y = TABLE_H - R;
-    railBounce(w, b, 'y', -1, -1);
+    cushion(w, b, 0, -1);
   }
   for (const [jx, jy] of JAWS) {
     const dx = b.x - jx;
@@ -220,13 +298,20 @@ function walls(w: World, b: Ball) {
       b.y = jy + ny * min;
       const vn = b.vx * nx + b.vy * ny;
       if (vn < 0) {
-        b.vx -= (1 + E_JAW) * vn * nx;
-        b.vy -= (1 + E_JAW) * vn * ny;
-        const s = Math.hypot(b.vx, b.vy);
-        if (s > 1) {
-          // keep rolling state consistent after the jaw kick
-          b.wx = -b.vy / R;
-          b.wy = b.vx / R;
+        const k0 = keOf(b);
+        const dv = -(1 + E_JAW) * vn;
+        b.vx += dv * nx;
+        b.vy += dv * ny;
+        b.wx += (-dv * ny) / R;
+        b.wy += (dv * nx) / R;
+        const k1 = keOf(b);
+        if (k1 > k0) {
+          const s = Math.sqrt(k0 / k1);
+          b.vx *= s;
+          b.vy *= s;
+          b.wx *= s;
+          b.wy *= s;
+          b.wz *= s;
         }
         w.events.push({ type: 'rail', id: b.id, speed: -vn });
       }
@@ -263,6 +348,7 @@ function pocketCheck(w: World, b: Ball) {
   }
 }
 
+/** Equal-mass, nearly elastic impulse along the line of centres; tangential velocity is untouched. */
 function collide(w: World, a: Ball, b: Ball) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -284,6 +370,7 @@ function collide(w: World, a: Ball, b: Ball) {
   a.vy -= j * ny;
   b.vx += j * nx;
   b.vy += j * ny;
+  a.mv = b.mv = true;
   if (w.shot.firstContact === null) {
     if (a.id === 0) w.shot.firstContact = b.id;
     else if (b.id === 0) w.shot.firstContact = a.id;
@@ -295,36 +382,42 @@ export function stepWorld(w: World) {
   w.time += DT;
   const bs = w.balls;
   for (const b of bs) if (!b.pocketed) advance(b);
-  for (let it = 0; it < 2; it++) {
-    for (let i = 0; i < bs.length; i++) {
-      if (bs[i].pocketed) continue;
-      for (let j = i + 1; j < bs.length; j++) {
-        if (bs[j].pocketed) continue;
-        collide(w, bs[i], bs[j]);
-      }
+  for (let i = 0; i < bs.length; i++) {
+    const a = bs[i];
+    if (a.pocketed) continue;
+    for (let j = i + 1; j < bs.length; j++) {
+      const c = bs[j];
+      if (c.pocketed || (!a.mv && !c.mv)) continue;
+      if (Math.abs(a.x - c.x) > 2 * BALL_R || Math.abs(a.y - c.y) > 2 * BALL_R) continue;
+      collide(w, a, c);
     }
   }
   let moving = false;
+  let maxSp = 0;
   for (const b of bs) {
     if (b.pocketed) continue;
     walls(w, b);
     pocketCheck(w, b);
-    if (!b.pocketed && (b.vx !== 0 || b.vy !== 0 || Math.hypot(b.vx - BALL_R * b.wy, b.vy + BALL_R * b.wx) > 0.4)) moving = true;
+    if (b.pocketed) continue;
+    if (b.mv) moving = true;
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp > maxSp) maxSp = sp;
   }
   w.moving = moving;
+  w.maxSpeed = maxSp;
 }
 
 /** Step until everything stops (or maxSeconds). Returns simulated seconds. */
-export function settle(w: World, maxSeconds = 40): number {
+export function settle(w: World, maxSeconds = 60): number {
   const t0 = w.time;
   while (w.moving && w.time - t0 < maxSeconds) stepWorld(w);
   w.events.length = 0;
   return w.time - t0;
 }
 
-/** Total kinetic energy proxy (translational), used by tests. */
+/** Total kinetic energy (translation + rotation), used by tests. */
 export function kinetic(w: World): number {
   let e = 0;
-  for (const b of w.balls) if (!b.pocketed) e += 0.5 * (b.vx * b.vx + b.vy * b.vy);
+  for (const b of w.balls) if (!b.pocketed) e += keOf(b);
   return e;
 }

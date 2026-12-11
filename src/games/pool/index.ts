@@ -10,12 +10,12 @@ import { createStage, startLoop } from '../../core/canvas';
 import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
 import { theme } from '../../core/theme';
-import { BALL_R, DT, POCKETS, ballById, createWorld, shoot, stepWorld, type World } from './physics';
+import { BALL_R, DT, POCKETS, ballById, createWorld, shoot, stepWorld, type Ball, type World } from './physics';
 import { castAim } from './aim';
 import { generateTable } from './table';
 import { callPocket, initTurn, maxScore, resolveShot, summaryOf, type ShotResult, type TurnState } from './rules';
 import {
-  computeLayout, drawAimGuide, drawBackground, drawBall, drawBanner, drawCue, drawGroupPill, drawPrompt,
+  computeLayout, drawAimGuide, drawBackground, drawBall3D, drawBanner, drawCue, drawGroupPill, drawPrompt,
   drawSlider, drawSpinButton, drawSpinModal, drawTable, drawTray, px, py, spinModalRect, type Layout,
 } from './render';
 
@@ -56,7 +56,7 @@ const game: GameModule = {
     let flash = 0;
     let sfxCool = 0;
     const trayPop: Record<number, number> = {};
-    const sinking: { id: number; pocket: number; x: number; y: number; t: number }[] = [];
+    const sinking: { id: number; pocket: number; x: number; y: number; t: number; q: Ball }[] = [];
     const parts: { x: number; y: number; vx: number; vy: number; life: number; color: string }[] = [];
 
     const nearestTarget = () => {
@@ -146,7 +146,7 @@ const game: GameModule = {
           }
         } else if (e.type === 'pocket') {
           const b = ballById(world, e.id)!;
-          sinking.push({ id: e.id, pocket: e.pocket, x: b.x, y: b.y, t: 0 });
+          sinking.push({ id: e.id, pocket: e.pocket, x: b.x, y: b.y, t: 0, q: { ...b } });
           if (e.id === 0) {
             sfx.bad();
             haptic([20, 40, 20]);
@@ -346,15 +346,17 @@ const game: GameModule = {
       for (const k of Object.keys(trayPop)) trayPop[+k] = Math.max(0, trayPop[+k] - dt * 3);
 
       if (phase === 'rolling') {
-        acc += dt;
+        // fast-forward the slow tail of a shot (rolling out) so waiting stays short
+        const ff = world.maxSpeed > 220 ? 1 : world.maxSpeed > 60 ? 1 + (220 - world.maxSpeed) / 80 : 3;
+        acc += dt * Math.min(3, ff);
         let n = 0;
-        while (acc >= DT && n < 40) {
+        while (acc >= DT && n < 200) {
           stepWorld(world);
           acc -= DT;
           n++;
           if (!world.moving) break;
         }
-        if (n >= 40) acc = 0;
+        if (n >= 200) acc = 0;
         handleEvents();
         if (!world.moving && phaseT > 0.1) resolve();
       } else if (phase === 'striking') {
@@ -396,7 +398,7 @@ const game: GameModule = {
       }
       for (const b of world.balls) {
         if (b.pocketed) continue;
-        drawBall(g, px(l, b.x), py(l, b.y), r, b.id);
+        drawBall3D(g, px(l, b.x), py(l, b.y), r, b.id, b);
       }
       for (const s of sinking) {
         const pk = POCKETS[s.pocket];
@@ -404,7 +406,7 @@ const game: GameModule = {
         const e = k * k;
         const x = px(l, s.x + (pk.x - pk.ax * 0 - s.x) * e);
         const y = py(l, s.y + (pk.y - s.y) * e);
-        drawBall(g, x, y, r * (1 - 0.55 * e), s.id, 1 - e);
+        drawBall3D(g, x, y, r * (1 - 0.55 * e), s.id, s.q, 1 - e);
       }
       if (showAim && !spinOpen) {
         let gap = r + 3;
@@ -434,9 +436,9 @@ const game: GameModule = {
       else if (controls && !spinOpen && st.shots === 0 && mode === 'none' && power === 0) {
         g.fillStyle = theme.color.inkSoft;
         g.font = `600 13px ${theme.font.body}`;
-        g.textAlign = 'center';
+        g.textAlign = 'right';
         g.textBaseline = 'middle';
-        g.fillText('Drag the table to aim · pull power down to shoot', W / 2, 56);
+        g.fillText('Drag to aim · pull power to shoot', W - 12, 23);
       }
       if (banner.age < banner.life) drawBanner(g, W, l.ty + l.th * 0.5, banner.text, banner.age, banner.tone, banner.life);
       if (spinOpen) drawSpinModal(g, W, H, spin);

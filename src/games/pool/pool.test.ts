@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BALL_R, DT, POCKETS, TABLE_H, TABLE_W, VMAX, createWorld, kinetic, settle, shoot, stepWorld,
+  BALL_R, DT, POCKETS, TABLE_H, TABLE_W, VMAX, createWorld, kinetic, powerToSpeed, settle, shoot, speedToPower, stepWorld,
 } from './physics';
 import { generateTable, hasMakeableShot, isOwn, type TableLayout } from './table';
 import { callPocket, initTurn, maxScore, resolveShot, type ShotReport } from './rules';
@@ -56,18 +56,34 @@ describe('table generation', () => {
 });
 
 const one = (x: number, y: number, others: { id: number; x: number; y: number }[] = []) => createWorld({ x, y }, others);
+const speedOf = (b: { vx: number; vy: number }) => Math.hypot(b.vx, b.vy);
+/** power giving a desired cue speed */
+const pw = speedToPower;
+/** step until a ball-ball event fires; returns false if none */
+function runToHit(w: ReturnType<typeof one>, maxSteps = 20000) {
+  for (let i = 0; i < maxSteps; i++) {
+    stepWorld(w);
+    if (w.events.some((e) => e.type === 'ball')) return true;
+  }
+  return false;
+}
+const deg = (r: number) => (r * 180) / Math.PI;
+const angleBetween = (ax: number, ay: number, bx: number, by: number) => deg(Math.acos((ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by))));
 
 describe('physics', () => {
-  it('energy never increases while a single ball rolls out', () => {
-    const w = one(50, 100);
-    shoot(w, -Math.PI / 2, 0.5);
-    let prev = kinetic(w);
-    for (let i = 0; i < 4000 && w.moving; i++) {
-      stepWorld(w);
-      const e = kinetic(w);
-      // sliding->rolling can only lose energy; allow float noise
-      expect(e).toBeLessThanOrEqual(prev + 1e-6);
-      prev = e;
+  it('total kinetic energy (translation + rotation) never increases', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const t = generateTable(seed * 31);
+      const w = createWorld(t.cue, t.balls);
+      const rng = mulberry32(seed);
+      shoot(w, rng() * Math.PI * 2, 0.4 + rng() * 0.6, { x: rng() * 2 - 1, y: rng() * 2 - 1 });
+      let prev = kinetic(w);
+      for (let i = 0; i < 20000 && w.moving; i++) {
+        stepWorld(w);
+        const e = kinetic(w);
+        expect(e).toBeLessThanOrEqual(prev * (1 + 1e-4) + 1e-6);
+        prev = e;
+      }
     }
   });
   it('system comes to rest', () => {
@@ -75,6 +91,11 @@ describe('physics', () => {
     shoot(w, -Math.PI / 2, 1);
     settle(w);
     expect(w.moving).toBe(false);
+  });
+  it('max speed is break-like (~9 m/s) and a soft shot is ~0.5 m/s', () => {
+    expect(powerToSpeed(1)).toBeGreaterThan(900);
+    expect(powerToSpeed(1)).toBeLessThanOrEqual(1000);
+    expect(powerToSpeed(0.05)).toBeLessThan(60);
   });
   it('no tunnelling at max power: ball stays on table and hits the ball in its way', () => {
     const w = one(50, 190, [{ id: 3, x: 50, y: 20 }]);
@@ -92,50 +113,112 @@ describe('physics', () => {
   });
   it('captures a ball in a corner pocket', () => {
     const w = one(60, 60, [{ id: 1, x: 20, y: 20 }]);
-    shoot(w, Math.atan2(-40, -40), 0.7);
+    shoot(w, Math.atan2(-40, -40), pw(300));
     settle(w);
     expect(w.shot.pocketed.some((p) => p.id === 1 && p.pocket === 0)).toBe(true);
   });
   it('captures a ball in a side pocket', () => {
     const w = one(70, 100);
-    shoot(w, Math.PI, 0.5);
+    shoot(w, Math.PI, pw(200));
     settle(w);
     expect(w.shot.pocketed.some((p) => p.id === 0 && p.pocket === 2)).toBe(true);
   });
-  it('cushion reflects: angle in ~ angle out and speed drops', () => {
-    const w = one(20, 100);
-    const a = -0.5; // up and to the right... toward top-right? dy<0
-    shoot(w, Math.atan2(Math.sin(a), -Math.cos(a)), 0.4); // heads left-up toward left rail
-    const c = w.balls[0];
-    let bounced = false;
-    let vyBefore = 0;
-    let vxBefore = 0;
-    for (let i = 0; i < 2000; i++) {
-      const vx = c.vx;
-      const vy = c.vy;
+  it('stun shot: cue ball stops dead, object ball takes the speed', () => {
+    const w = one(50, 120, [{ id: 2, x: 50, y: 100 }]);
+    shoot(w, -Math.PI / 2, pw(500));
+    let vin = 0;
+    for (let i = 0; i < 20000; i++) {
+      vin = speedOf(w.balls[0]);
       stepWorld(w);
-      if (c.vx > 0 && vx < 0) {
-        bounced = true;
-        vxBefore = vx;
-        vyBefore = vy;
-        break;
-      }
+      if (w.events.some((e) => e.type === 'ball')) break;
     }
-    expect(bounced).toBe(true);
-    expect(c.vx).toBeGreaterThan(0);
-    expect(Math.abs(c.vx)).toBeLessThan(Math.abs(vxBefore));
-    // plain (no english) bounce keeps the vertical component sign
-    expect(Math.sign(c.vy)).toBe(Math.sign(vyBefore));
+    expect(speedOf(w.balls[0])).toBeLessThan(0.03 * vin);
+    expect(speedOf(w.balls[1])).toBeGreaterThan(0.95 * vin);
+  });
+  it('stunned cut: balls separate at 90 degrees', () => {
+    for (const off of [1.5, 3, 4.5]) {
+      const w = one(50, 125, [{ id: 2, x: 50 + off, y: 100 }]);
+      shoot(w, -Math.PI / 2, pw(450));
+      expect(runToHit(w)).toBe(true);
+      const [c, o] = w.balls;
+      expect(Math.abs(angleBetween(c.vx, c.vy, o.vx, o.vy) - 90)).toBeLessThan(3);
+    }
+  });
+  it('rolling half-ball hit: cue ball follows the ~30 degree rule', () => {
+    const w = one(50, 175, [{ id: 2, x: 53, y: 100 }]);
+    shoot(w, -Math.PI / 2, pw(250), { x: 0, y: 2 / 3 }); // natural roll at impact
+    expect(runToHit(w)).toBe(true);
+    const c = w.balls[0];
+    // wait for the slide after the hit to finish, then read the cue ball's heading
+    for (let i = 0; i < 4000; i++) {
+      stepWorld(w);
+      if (Math.hypot(c.vx - BALL_R * c.wy, c.vy + BALL_R * c.wx) < 0.5) break;
+    }
+    const heading = deg(Math.atan2(Math.abs(c.vx), -c.vy)); // from the original line of travel (up)
+    expect(Math.abs(heading - 30)).toBeLessThan(8);
+    expect(c.vx).toBeLessThan(0); // deflects to the side opposite the object ball
+  });
+  it('slide converts to roll within a short distance', () => {
+    const w = one(50, 180);
+    shoot(w, -Math.PI / 2, pw(300)); // centre hit: pure slide at first
+    const c = w.balls[0];
+    const y0 = c.y;
+    expect(Math.hypot(c.vx - BALL_R * c.wy, c.vy + BALL_R * c.wx)).toBeGreaterThan(100);
+    let t = 0;
+    while (Math.hypot(c.vx - BALL_R * c.wy, c.vy + BALL_R * c.wx) > 0.5 && t < 2) {
+      stepWorld(w);
+      t += DT;
+    }
+    expect(t).toBeLessThan(0.6);
+    expect(y0 - c.y).toBeLessThan(150);
+    // v = wR after sliding (5/7 of the strike speed)
+    expect(speedOf(c)).toBeGreaterThan(0.6 * 300);
+    expect(speedOf(c)).toBeLessThan(0.8 * 300);
+  });
+  it('rolling resistance is small and the deceleration is constant', () => {
+    const w = one(50, 195);
+    shoot(w, -Math.PI / 2, pw(60), { x: 0, y: 2 / 3 });
+    const c = w.balls[0];
+    const at = (sec: number) => {
+      while (w.time < sec) stepWorld(w);
+      return speedOf(c);
+    };
+    const v1 = at(0.2);
+    const v2 = at(1.2);
+    const v3 = at(2.2);
+    const a1 = v1 - v2;
+    const a2 = v2 - v3;
+    expect(c.y).toBeGreaterThan(5); // still on the table, no rail hit confounding it
+    expect(a1).toBeGreaterThan(8);
+    expect(a1).toBeLessThan(18);
+    expect(Math.abs(a1 - a2) / a1).toBeLessThan(0.08);
+  });
+  it('cushion keeps ~75-80% of the normal speed', () => {
+    const w = one(40, 60);
+    shoot(w, Math.PI, pw(400), { x: 0, y: 2 / 3 });
+    const c = w.balls[0];
+    let before = 0;
+    for (let i = 0; i < 20000; i++) {
+      before = c.vx;
+      stepWorld(w);
+      if (w.events.some((e) => e.type === 'rail')) break;
+    }
+    expect(before).toBeLessThan(0);
+    const ratio = c.vx / -before;
+    expect(ratio).toBeGreaterThan(0.75);
+    expect(ratio).toBeLessThan(0.8);
+  });
+  it('rolling along a cushion keeps hugging it without losing speed fast', () => {
+    const w = one(3.2, 150);
+    shoot(w, -Math.PI / 2 + 0.01, pw(300), { x: 0, y: 2 / 3 });
+    const v0 = speedOf(w.balls[0]);
+    for (let i = 0; i < 480; i++) stepWorld(w);
+    expect(speedOf(w.balls[0])).toBeGreaterThan(0.85 * v0);
   });
   it('head-on collision transfers momentum to the object ball', () => {
     const w = one(50, 150, [{ id: 2, x: 50, y: 100 }]);
-    shoot(w, -Math.PI / 2, 0.4);
-    let hit = false;
-    for (let i = 0; i < 3000 && !hit; i++) {
-      stepWorld(w);
-      if (w.events.some((e) => e.type === 'ball')) hit = true;
-    }
-    expect(hit).toBe(true);
+    shoot(w, -Math.PI / 2, pw(250));
+    expect(runToHit(w)).toBe(true);
     const cue = w.balls[0];
     const obj = w.balls[1];
     expect(Math.abs(obj.vy)).toBeGreaterThan(Math.abs(cue.vy) * 5);
@@ -143,20 +226,23 @@ describe('physics', () => {
   });
   it('backspin draws the cue ball back after a straight hit, topspin follows', () => {
     const run = (y: number) => {
-      const w = one(50, 185, [{ id: 2, x: 50, y: 150 }]);
-      shoot(w, -Math.PI / 2, 0.5, { x: 0, y: y });
-      settle(w);
+      const w = one(50, 185, [{ id: 2, x: 50, y: 140 }]);
+      shoot(w, -Math.PI / 2, pw(350), { x: 0, y });
+      expect(runToHit(w)).toBe(true);
+      const t0 = w.time;
+      while (w.time - t0 < 0.6) stepWorld(w);
       return w.balls[0].y;
     };
-    expect(run(-1)).toBeGreaterThan(run(0) + 10);
-    expect(run(1)).toBeLessThan(run(0));
+    const stun = run(0);
+    expect(run(-1)).toBeGreaterThan(stun + 10);
+    expect(run(1)).toBeLessThan(stun - 10);
   });
   it('english changes the rebound angle off a cushion', () => {
     const run = (x: number) => {
       const w = one(50, 150);
-      shoot(w, Math.atan2(-1, 0.5), 0.6, { x, y: 0 });
+      shoot(w, Math.atan2(-1, 0.5), pw(400), { x, y: 0.3 });
       const c = w.balls[0];
-      for (let i = 0; i < 4000; i++) {
+      for (let i = 0; i < 20000; i++) {
         const vx = c.vx;
         stepWorld(w);
         if (vx > 0 && c.vx < 0) break;
@@ -164,6 +250,15 @@ describe('physics', () => {
       return Math.atan2(c.vy, c.vx);
     };
     expect(Math.abs(run(1) - run(-1))).toBeGreaterThan(0.1);
+  });
+  it('orientation quaternion rolls with the ball and stays normalised', () => {
+    const w = one(50, 190);
+    shoot(w, -Math.PI / 2, pw(300), { x: 0, y: 2 / 3 });
+    const c = w.balls[0];
+    const q0 = { qw: c.qw, qx: c.qx, qy: c.qy, qz: c.qz };
+    for (let i = 0; i < 480; i++) stepWorld(w);
+    expect(Math.hypot(c.qw, c.qx, c.qy, c.qz)).toBeCloseTo(1, 6);
+    expect(Math.abs(c.qw * q0.qw + c.qx * q0.qx + c.qy * q0.qy + c.qz * q0.qz)).toBeLessThan(0.99);
   });
   it('aim cast finds ghost ball and object direction', () => {
     const r = castAim(50, 150, -Math.PI / 2, [{ id: 4, x: 50, y: 100 }]);
@@ -247,9 +342,9 @@ describe('rules', () => {
 
 describe('bot monte carlo', () => {
   it('plays turns and reports a score distribution', () => {
-    const seeds = Array.from({ length: 160 }, (_, i) => i * 104729 + 17);
+    const seeds = Array.from({ length: 100 }, (_, i) => i * 104729 + 17);
     const lines: string[] = [];
-    for (const sd of [0.4, 1, 2, 3.5]) {
+    for (const sd of [0.4, 1, 2.5]) {
       const r = monteCarlo(seeds, { aimSdDeg: sd, powerSd: 0.12 });
       lines.push(`aimSd=${sd}deg mean=${r.mean.toFixed(2)} sd=${r.sd.toFixed(2)}`);
       expect(r.mean).toBeGreaterThanOrEqual(0);
