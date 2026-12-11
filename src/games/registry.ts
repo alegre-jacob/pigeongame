@@ -53,7 +53,7 @@ export const GAMES: GameMeta[] = [
     emoji: '🏹',
     howTo: 'Hold to draw, drag to aim, release to fire. 3 arrows, a new distance every day. Watch the wind.',
     prior: { mean: 20, sd: 4.5 },
-    formatScore: (n) => `${fmt(n)} pts`,
+    formatScore: (n) => `${fmt(n)} / 30`,
     load: () => import('./archery').then((m) => m.default),
   },
   {
