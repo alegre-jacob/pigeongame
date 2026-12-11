@@ -5,7 +5,7 @@ import { sfx, haptic } from '../../core/audio';
 import { buildTrie, generateBoard, isAdjacent, resolvePath, wordScore, MIN_LEN, type Board, type TrieNode } from './board';
 import { computeLayout, draw, hitTile, tileCenter, type Scene } from './render';
 
-const DURATION = 80;
+const DURATION = 60;
 
 let triePromise: Promise<TrieNode> | null = null;
 function loadTrie(): Promise<TrieNode> {
