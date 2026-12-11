@@ -65,7 +65,8 @@ function Game({ initial }: { initial: RunState }) {
   const [dev, setDevState] = useState<DevOptions>(loadDev);
   const [devOpen, setDevOpen] = useState(false);
   const [endless, setEndless] = useState<EndlessStats>(loadEndless);
-  const endlessGames = useMemo(() => GAMES.filter((g) => g.ready), []);
+  // Endless lists every implemented game, including ones not yet in the daily rotation (badged "New").
+  const endlessGames = useMemo(() => [...GAMES].sort((a, b) => Number(b.ready) - Number(a.ready)), []);
   const inflight = useRef(new Set<string>());
   const runRef = useRef(run);
   runRef.current = run;

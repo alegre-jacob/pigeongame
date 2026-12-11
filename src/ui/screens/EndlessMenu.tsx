@@ -38,7 +38,10 @@ export function EndlessMenu({ games, stats, onPick, onHome }: Props) {
                   <GameIcon id={g.id} size={34} />
                 </div>
                 <div className="game-info">
-                  <div className="game-name">{g.name}</div>
+                  <div className="game-name">
+                    {g.name}
+                    {!g.ready && <span className="new-badge">New</span>}
+                  </div>
                   <p className="endless-how">{g.howTo}</p>
                 </div>
                 <div className="game-state">
