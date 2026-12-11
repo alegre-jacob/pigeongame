@@ -53,12 +53,10 @@ describe('hoop motion', () => {
     expect(maxX).toBeGreaterThan(0.4);
     expect(g.hoop.z).toBeCloseTo(HOOP_Z, 5);
     g.baskets = 10;
-    let dz = 0;
     for (let i = 0; i < 1200; i++) {
       g.step(1 / 60);
-      dz = Math.max(dz, Math.abs(g.hoop.z - HOOP_Z));
+      expect(g.hoop.z).toBe(HOOP_Z);
     }
-    expect(dz).toBeGreaterThan(0.1);
   });
 });
 
@@ -83,10 +81,19 @@ describe('shots', () => {
     }
     expect(a.ball).toEqual(b.ball);
   });
-  it('weak and too-strong flicks miss', () => {
-    for (const sp of [0.8, 1.2, 3.2, 4.5]) {
+  it('flick speed does not matter: a straight flick scores at any speed', () => {
+    for (const sp of [0.6, 1.2, 3.2, 9, 40]) {
       const g = new Game(1);
       g.shoot({ vx: 0, vy: -sp });
+      settle(g);
+      expect(g.baskets).toBe(1);
+    }
+  });
+  it('the flick angle decides it: a clearly angled flick misses', () => {
+    for (const deg of [-14, 14]) {
+      const a = (deg * Math.PI) / 180;
+      const g = new Game(1);
+      g.shoot({ vx: 2 * Math.sin(a), vy: -2 * Math.cos(a) });
       settle(g);
       expect(g.baskets).toBe(0);
     }

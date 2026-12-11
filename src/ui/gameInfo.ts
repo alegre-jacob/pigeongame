@@ -59,7 +59,7 @@ export const GAME_INFO: Record<string, GameInfo> = {
   basketball: {
     tagline: 'Sink as many baskets as you can in 45 seconds.',
     steps: [
-      'Press the ball and flick up. Flick speed sets distance; flick direction sets aim.',
+      'Press the ball and flick up. Power is always the same: only your swipe angle matters.',
       'Swishes get a pop, and every basket counts.',
       'The hoop starts sliding at 5 baskets and speeds up at 10, so lead your shot.',
     ],

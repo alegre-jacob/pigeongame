@@ -34,19 +34,11 @@ export const SHIFT_AMP = 0.45;
 
 // ---- flick -> shot ----
 export const LAUNCH_ANGLE = (58 * Math.PI) / 180;
-/** Flick speed (screen heights per second) that is a perfect shot at the base hoop. */
+/** Nominal flick speed (screen heights per second) used by aimFlick; actual flick speed does not affect the shot. */
 export const PERFECT_SPEED = 2.0;
+/** Slowest flick (screen heights/s) that counts as a shot. */
 export const MIN_FLICK = 0.45;
-/** Launch speed varies only 14% as fast as flick speed, so human speed jitter is forgiven... */
-export const SPEED_COMP = 0.14;
-/** ...until the flick passes this ratio, after which launch speed ramps up quickly (way too hard = over the board). */
-export const KNEE = 1.2;
-export const HI_SLOPE = 1.7;
-const speedFactor = (ratio: number) =>
-  ratio <= KNEE ? SPEED_COMP * (ratio - 1) : SPEED_COMP * (KNEE - 1) + HI_SLOPE * (ratio - KNEE);
-const ratioFor = (g: number) =>
-  g <= SPEED_COMP * (KNEE - 1) ? 1 + g / SPEED_COMP : KNEE + (g - SPEED_COMP * (KNEE - 1)) / HI_SLOPE;
-export const YAW_GAIN = 0.5;
+export const YAW_GAIN = 0.8;
 export const MAX_FLICK_ANGLE = 0.9;
 
 export interface Vec3 {
@@ -75,27 +67,26 @@ export function speedToReach(dist: number, height: number, y0 = BALL_Y0): number
 }
 export const PERFECT_V = speedToReach(HOOP_Z, HOOP_Y);
 
+/**
+ * Fixed-power shot: only the flick DIRECTION matters. The ball always leaves on the same
+ * arc with exactly the power that carries it to the hoop's depth along the flicked heading,
+ * so the lateral angle alone decides make or miss. Flick speed only has to clear MIN_FLICK.
+ */
 export function launchFromFlick(f: Flick): { vx: number; vy: number; vz: number } | null {
   const sp = Math.hypot(f.vx, f.vy);
   if (f.vy >= 0 || sp < MIN_FLICK) return null;
   const ang = clamp(Math.atan2(f.vx, -f.vy), -MAX_FLICK_ANGLE, MAX_FLICK_ANGLE);
-  const ratio = clamp(sp / PERFECT_SPEED, 0.2, 2.6);
-  const v = PERFECT_V * (1 + speedFactor(ratio));
   const yaw = ang * YAW_GAIN;
+  const v = speedToReach(HOOP_Z / Math.cos(yaw), HOOP_Y);
   const vh = v * Math.cos(LAUNCH_ANGLE);
   return { vx: vh * Math.sin(yaw), vy: v * Math.sin(LAUNCH_ANGLE), vz: vh * Math.cos(yaw) };
 }
 
-/** The flick that sends the ball from (x0, BALL_Y0, 0) through the centre of a rim at `target`. */
+/** The flick that sends the ball from (x0, BALL_Y0, 0) toward the centre of a rim at `target` (x only; depth is fixed). */
 export function aimFlick(x0: number, target: Vec3): Flick {
-  const dx = target.x - x0;
-  const dist = Math.hypot(dx, target.z);
-  const yaw = Math.atan2(dx, target.z);
-  const v = speedToReach(dist, target.y);
-  const ratio = ratioFor(v / PERFECT_V - 1);
-  const sp = ratio * PERFECT_SPEED;
+  const yaw = Math.atan2(target.x - x0, HOOP_Z);
   const ang = yaw / YAW_GAIN;
-  return { vx: sp * Math.sin(ang), vy: -sp * Math.cos(ang) };
+  return { vx: PERFECT_SPEED * Math.sin(ang), vy: -PERFECT_SPEED * Math.cos(ang) };
 }
 
 // ---- hoop motion ----
@@ -138,8 +129,8 @@ export function hoopPose(cfg: HoopConfig, ph: HoopPhase, level: number): Vec3 {
   const l1 = clamp(level, 0, 1);
   const l2 = clamp(level - 1, 0, 1);
   const ax = cfg.ampX * l1 * (1 + 0.2 * l2);
-  const az = cfg.ampZ * l2;
-  return { x: ax * Math.sin(ph.x + cfg.phase0X), y: HOOP_Y, z: HOOP_Z + az * Math.sin(ph.z + cfg.phase0Z) };
+  // The hoop only slides sideways: shot power is fixed, so depth never changes.
+  return { x: ax * Math.sin(ph.x + cfg.phase0X), y: HOOP_Y, z: HOOP_Z };
 }
 export const phaseRate = (cfg: HoopConfig, level: number) => {
   const l2 = clamp(level - 1, 0, 1);
