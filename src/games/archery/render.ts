@@ -330,7 +330,7 @@ function drawFlag(g: G, v: View, L: Layout) {
 
 /** Arrow stuck in the face, seen end-on: nock dot with a coral fletching cross. */
 function stuckArrow(g: G, sx: number, sy: number, R: number, age: number) {
-  const arm = Math.max(5, R * 0.26);
+  const arm = Math.max(2.5, R * 0.085);
   const wob = Math.sin(age * 38) * 0.25 * Math.exp(-age * 6);
   g.save();
   g.translate(sx, sy);
@@ -341,15 +341,15 @@ function stuckArrow(g: G, sx: number, sy: number, R: number, age: number) {
     g.moveTo(Math.cos(a) * arm * 0.2, Math.sin(a) * arm * 0.2);
     g.lineTo(Math.cos(a) * arm, Math.sin(a) * arm);
   }
-  ink(g, Math.max(3.5, arm * 0.42));
+  ink(g, Math.max(1.5, arm * 0.4));
   g.stroke();
   g.strokeStyle = C.coral;
-  g.lineWidth = Math.max(2, arm * 0.28);
+  g.lineWidth = Math.max(1, arm * 0.26);
   g.stroke();
   g.restore();
   g.beginPath();
-  g.arc(sx, sy, Math.max(2.2, arm * 0.24), 0, TAU);
-  fillStroke(g, C.wood, Math.max(1.5, arm * 0.12));
+  g.arc(sx, sy, Math.max(1.2, arm * 0.24), 0, TAU);
+  fillStroke(g, C.wood, Math.max(1, arm * 0.1));
 }
 
 /** Pale pink/white flash disc at the hit spot: pulses and fades over ~0.3s. */

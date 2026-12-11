@@ -10,7 +10,7 @@ import {
   BG_PARALLAX,
   CUT_FLASH_SECS,
   HOLD_SECS,
-  RELOAD_SECS,
+  RELOAD_IN,
   closeScale,
   dollyEase,
   dollyFraction,
@@ -328,20 +328,13 @@ describe('shot stages and reload flourish', () => {
     expect(HOLD_SECS).toBeCloseTo(1.6, 10);
     expect(CUT_FLASH_SECS).toBeCloseTo(0.12, 10);
   });
-  it('reload flourish starts at 0, rises, holds ~0.25s at 1, and ends at 0 within ~0.7s', () => {
+  it('reload bow slides in from 0 and stays up while ready', () => {
     expect(reloadSlide(0)).toBe(0);
     expect(reloadSlide(-1)).toBe(0);
     expect(reloadSlide(0.05)).toBeGreaterThan(0);
-    expect(reloadSlide(0.22)).toBeCloseTo(1, 10);
-    expect(reloadSlide(0.35)).toBe(1);
-    expect(reloadSlide(0.46)).toBe(1);
-    expect(reloadSlide(0.6)).toBeLessThan(1);
-    expect(reloadSlide(RELOAD_SECS)).toBe(0);
-    expect(reloadSlide(5)).toBe(0);
-    expect(RELOAD_SECS).toBeCloseTo(0.7, 10);
-    let max = 0;
-    for (let u = 0; u < 1; u += 0.01) max = Math.max(max, reloadSlide(u));
-    expect(max).toBe(1);
+    expect(reloadSlide(RELOAD_IN)).toBe(1);
+    expect(reloadSlide(5)).toBe(1); // stays up until the player pulls back
+    for (let u = 0; u < 0.3; u += 0.01) expect(reloadSlide(u + 0.01)).toBeGreaterThanOrEqual(reloadSlide(u));
   });
 });
 

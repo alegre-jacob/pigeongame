@@ -276,18 +276,15 @@ export function cameraTransforms(p: number, distance: number, R: number, cx: num
   return { main, bg, closeS };
 }
 
-// ---- reload flourish (bow slides in from the right after the hard cut) ---------------
+// ---- reload bow (slides in from the right after the cut, stays until the player pulls back) ----
 export const RELOAD_IN = 0.22;
-export const RELOAD_HOLD = 0.25;
-export const RELOAD_OUT = 0.23;
-export const RELOAD_SECS = RELOAD_IN + RELOAD_HOLD + RELOAD_OUT;
-/** 0 -> 1 -> 0 over ~0.7s, `u` seconds after the cut. Starts and ends at 0. */
+/** Seconds for the bow to slide away once the player starts pulling back. */
+export const BOW_OUT = 0.25;
+/** 0 -> 1 ease-out over RELOAD_IN, `u` seconds after the cut, then holds at 1 while ready. */
 export function reloadSlide(u: number): number {
-  if (u <= 0 || u >= RELOAD_SECS) return 0;
-  if (u < RELOAD_IN) return 1 - Math.pow(1 - u / RELOAD_IN, 3);
-  if (u < RELOAD_IN + RELOAD_HOLD) return 1;
-  const k = (u - RELOAD_IN - RELOAD_HOLD) / RELOAD_OUT;
-  return 1 - k * k * (3 - 2 * k);
+  if (u <= 0) return 0;
+  if (u >= RELOAD_IN) return 1;
+  return 1 - Math.pow(1 - u / RELOAD_IN, 3);
 }
 
 export type WindTier = 'low' | 'mid' | 'high';

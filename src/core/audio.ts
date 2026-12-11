@@ -44,8 +44,47 @@ function tone(freq: number, dur: number, type: OscillatorType = 'sine', gain = 0
   o.stop(a.currentTime + dur);
 }
 
-export function haptic(ms = 10) {
-  if (navigator.vibrate) navigator.vibrate(ms);
+/**
+ * iOS Safari has no navigator.vibrate, but since iOS 18 toggling an
+ * `<input type="checkbox" switch>` plays the system haptic tick. We keep one hidden
+ * switch around and click its label. (It only fires inside a user gesture on iOS.)
+ */
+let iosSwitch: HTMLLabelElement | null = null;
+function iosTick() {
+  if (typeof document === 'undefined') return;
+  if (!iosSwitch) {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('switch', '');
+    input.tabIndex = -1;
+    const label = document.createElement('label');
+    label.setAttribute('aria-hidden', 'true');
+    label.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+    label.appendChild(input);
+    document.body.appendChild(label);
+    iosSwitch = label;
+  }
+  iosSwitch.click();
+}
+
+/** Short vibration (ms) or pattern ([on, off, on, ...]); falls back to iOS switch ticks. */
+export function haptic(pattern: number | number[] = 10) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+      return;
+    }
+    iosTick();
+    if (Array.isArray(pattern)) {
+      let at = 0;
+      for (let i = 0; i < pattern.length; i++) {
+        if (i > 0 && i % 2 === 0) setTimeout(iosTick, at);
+        at += pattern[i];
+      }
+    }
+  } catch {
+    /* haptics are best-effort */
+  }
 }
 
 /** Named sound effects games and UI can share. */

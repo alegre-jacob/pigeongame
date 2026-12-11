@@ -14,6 +14,7 @@ import {
   HOLD_SECS,
   aimTarget,
   reloadSlide,
+  BOW_OUT,
   holdState,
   springStep,
   releaseOutcome,
@@ -63,6 +64,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let impact: Vec = { x: 0, y: 0 };
   let landSfx = false;
   let bowSlide = 0;
+  let ringBuzzed = false;
   let reloadT = 99; // seconds since the hard cut (drives the reload bow flourish)
   let cutT = 99;
 
@@ -130,7 +132,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     if (sc.ring > 0) stuck.push(arrow);
     pop = { ...arrow };
     sfx.hit();
-    haptic(sc.ring >= 9 ? 20 : 10);
+    haptic(sc.ring === 0 ? [15, 50, 15] : sc.ring === 10 ? [20, 40, 30] : sc.ring >= 9 ? 20 : 10);
     setPhase('landed');
     pushHud();
   };
@@ -182,7 +184,9 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       lastP = { x: p.x, y: p.y };
       anchor = lastP;
       resetAim();
+      ringBuzzed = false;
       setPhase('drawing');
+      haptic(6);
     },
     onMove(p) {
       if (phase !== 'drawing') return;
@@ -209,7 +213,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     reloadT += dt;
     cutT += dt;
     if (phase === 'ready') bowSlide = reloadSlide(reloadT);
-    else if (phase === 'drawing') bowSlide = Math.max(0, bowSlide - dt / 0.12); // pressing during the flourish slides it out fast
+    else if (phase === 'drawing') bowSlide = Math.max(0, bowSlide - dt / BOW_OUT); // pulling back makes the bow slide away
     else bowSlide = 0;
     phaseT += dt;
     const e = ends[endIdx];
@@ -234,6 +238,10 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         wasFull = true;
         sfx.tick();
         haptic(12);
+      }
+      if (!ringBuzzed && ringVisible(held)) {
+        ringBuzzed = true;
+        haptic(10); // red timer circle appears
       }
       const st = e.sway[arrowIdx].start;
       const tgt = aimTarget(st, anchor, lastP, L.R);

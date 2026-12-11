@@ -101,6 +101,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     p.push(idx);
     updateState();
     sfx.select(Math.min(p.length - 1, 14));
+    haptic(scene.state === 'new' ? 9 : 4);
   };
 
   const feed = (x: number, y: number) => {
@@ -126,6 +127,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       lastPt = { x: p.x, y: p.y };
       updateState();
       sfx.select(0);
+      haptic(4);
     },
     onMove: (p) => {
       if (dragging && playing) feed(p.x, p.y);
@@ -159,6 +161,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         scene.shake = 0.25;
         scene.flash = 'Already found';
         scene.flashAge = 0;
+        haptic([8, 40, 8]);
       } else {
         found.add(word);
         foundList.push(word);
@@ -171,13 +174,14 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         scene.flashAge = 0;
         if (len >= 6) sfx.great();
         else sfx.good();
-        haptic(15);
+        haptic(len >= 6 ? [18, 40, 28] : 15);
         hud(true);
       }
     } else if (len >= MIN_LEN) {
       scene.shake = 0.25;
       scene.flash = '';
       sfx.bad();
+      haptic([12, 45, 12]);
     }
     scene.path = [];
     scene.word = '';
@@ -197,6 +201,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     scene.endAge = 0;
     ctx.onHud({ score: fmt(score), timeLeft: 0, status: `${found.size} word${found.size === 1 ? '' : 's'}` });
     sfx.done();
+    haptic([30, 60, 30]);
     const best = longest ? longest.toUpperCase() : '—';
     ctx.onFinish(score, {
       summary: `${found.size} words${longest ? ` · best: ${best}` : ''}`,

@@ -51,6 +51,7 @@ const game: GameModule = {
     const fx: Fx = { time: 0, pop: [], gearPop: [], sink: null, particles: [], aim: null };
     const drag = { active: false, sx: 0, sy: 0, cx: 0, cy: 0 };
 
+    let powerStep = 0;
     const dragPower = () => Math.min(1, Math.hypot(drag.cx - drag.sx, drag.cy - drag.sy) / DRAG_MAX_PX);
 
     const pushHud = () => ctx.onHud({ score: strokesText(strokes), status: `Par ${hole.par}` });
@@ -90,10 +91,11 @@ const game: GameModule = {
           sfx.good();
           confetti(hole.cup.x, hole.cup.y, 24);
         }
-        haptic(25);
+        haptic(strokes === 1 || strokes < hole.par ? [25, 50, 40] : 25);
       } else {
         banner = { text: 'Max strokes', sub: `Counted as ${MAX_STROKES}`, tone: 'bad' };
         sfx.bad();
+        haptic([15, 50, 15]);
       }
       pushHud();
     };
@@ -121,6 +123,7 @@ const game: GameModule = {
           fx.pop[e.index] = 1;
           if (now > sfxCooldown) {
             sfx.hit();
+            haptic(12);
             sfxCooldown = now + 0.07;
           }
         } else if (e.type === 'gear') {
@@ -131,11 +134,13 @@ const game: GameModule = {
         } else if (e.type === 'wall') {
           if (now > sfxCooldown) {
             sfx.tick();
+            haptic(6);
             sfxCooldown = now + 0.07;
           }
         } else if (e.type === 'escape') {
           strokes = Math.min(MAX_STROKES, strokes + 1);
           sfx.bad();
+          haptic([15, 50, 15]);
           pushHud();
         }
       }
@@ -148,11 +153,19 @@ const game: GameModule = {
         drag.active = true;
         drag.sx = drag.cx = p.x;
         drag.sy = drag.cy = p.y;
+        powerStep = 0;
+        haptic(5);
       },
       onMove: (p) => {
         if (!drag.active) return;
         drag.cx = p.x;
         drag.cy = p.y;
+        // a light tick each time the pull crosses another 20% of power
+        const step = Math.floor(dragPower() * 5 + 1e-6);
+        if (step !== powerStep) {
+          if (step > powerStep) haptic(step >= 5 ? 14 : 5);
+          powerStep = step;
+        }
       },
       onUp: (p) => {
         if (!drag.active) return;
