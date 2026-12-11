@@ -138,7 +138,6 @@ const game: GameModule = {
           }
         } else if (e.type === 'gear') {
           fx.gearPop[e.index] = 1;
-          fx.gearSpinV[e.index] = (fx.gearSpinV[e.index] ?? 0) + 9 * Math.sign(world.hole.gears[e.index].period);
           sfx.hit();
           haptic(20);
           sfxCooldown = fx.time + 0.07;

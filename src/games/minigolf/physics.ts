@@ -16,7 +16,8 @@ export const GEAR_COOLDOWN = 0.15;
 /** Max boosted kicks per shot; further contacts are plain e=0.8 bounces so energy always decays. */
 export const GEAR_MAX_KICKS = 6;
 /** Fraction of the gear's surface (spin) velocity added to the outgoing ball: subtle. */
-export const GEAR_SPIN_ADD = 0.25;
+/** Gears are static bouncers: no spin is imparted. */
+export const GEAR_SPIN_ADD = 0;
 export const CUP_R = 10.5;
 export const WALL_E = 0.8;
 export const BUMPER_E = 1.1;

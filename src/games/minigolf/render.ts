@@ -167,7 +167,7 @@ function drawGear(g: CanvasRenderingContext2D, x0: number, y0: number, r0: numbe
   g.beginPath();
   g.arc(0, 0, r * 0.72, 0, Math.PI * 2);
   g.stroke();
-  // teeth around the rim and a bright marker dot: both make the spin obvious
+  // teeth around the rim (static bouncer: it never rotates)
   g.fillStyle = C.ink;
   const teeth = 12;
   for (let i = 0; i < teeth; i++) {
@@ -176,10 +176,6 @@ function drawGear(g: CanvasRenderingContext2D, x0: number, y0: number, r0: numbe
     g.fillRect(r * 0.84, -r * 0.07, r * 0.2, r * 0.14);
     g.restore();
   }
-  g.beginPath();
-  g.arc(r * 0.5, 0, Math.max(3, r * 0.1), 0, Math.PI * 2);
-  g.fillStyle = C.coral;
-  g.fill();
   g.restore();
   g.beginPath();
   g.arc(x, y, r, 0, Math.PI * 2);
@@ -329,7 +325,7 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, cam: Cam, W: num
   }
 
   // gears
-  h.gears.forEach((gr, i) => drawGear(g, gr.x, gr.y, gr.r, gearAngle(gr.period, gr.phase, w.time) + (fx.gearSpin[i] ?? 0), fx.gearPop[i] ?? 0));
+  h.gears.forEach((gr, i) => drawGear(g, gr.x, gr.y, gr.r, gr.phase, fx.gearPop[i] ?? 0));
 
   // flag
   const wave = Math.sin(fx.time * 5) * 2;
