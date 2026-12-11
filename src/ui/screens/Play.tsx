@@ -16,6 +16,8 @@ interface Props {
   seed: number;
   onFinish: (score: number, detail?: GameDetail) => void;
   onQuit: () => void;
+  /** Endless mode: hide daily progress pips. */
+  endless?: boolean;
 }
 
 function fmtClock(s: number): string {
@@ -25,7 +27,7 @@ function fmtClock(s: number): string {
 
 const sameHud = (a: HudState, b: HudState) => a.score === b.score && a.status === b.status && a.timeLeft === b.timeLeft;
 
-export function Play({ meta, index, total, done, seed, onFinish, onQuit }: Props) {
+export function Play({ meta, index, total, done, seed, onFinish, onQuit, endless }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [hud, setHud] = useState<HudState>({});
   const [loadError, setLoadError] = useState(false);
@@ -107,7 +109,7 @@ export function Play({ meta, index, total, done, seed, onFinish, onQuit }: Props
           <div className="play-title">
             <span aria-hidden="true">{meta.emoji}</span> {meta.name}
           </div>
-          <ProgressPips total={total} current={index} done={done} size="sm" />
+          {endless ? <span className="bar-spacer" /> : <ProgressPips total={total} current={index} done={done} size="sm" />}
         </div>
         <div className="hud">
           <div className="hud-score" aria-label="Score">
@@ -149,7 +151,7 @@ export function Play({ meta, index, total, done, seed, onFinish, onQuit }: Props
           </>
         }
       >
-        No penalty. This round won't count, and {meta.name} restarts from the beginning next time.
+        {endless ? `This round won't be saved.` : `No penalty. This round won't count, and ${meta.name} restarts from the beginning next time.`}
       </Modal>
     </div>
   );

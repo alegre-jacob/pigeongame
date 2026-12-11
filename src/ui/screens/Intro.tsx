@@ -11,23 +11,23 @@ interface Props {
   done: boolean[];
   onStart: () => void;
   onHome: () => void;
+  /** Endless mode: no daily progress, unlimited retries. */
+  endless?: boolean;
 }
 
-export function Intro({ meta, index, total, done, onStart, onHome }: Props) {
+export function Intro({ meta, index, total, done, onStart, onHome, endless }: Props) {
   return (
     <div className="screen intro">
       <header className="bar">
         <IconButton aria-label="Back to home" onClick={onHome}>
           ←
         </IconButton>
-        <ProgressPips total={total} current={index} done={done} />
+        {endless ? <span className="eyebrow">Endless</span> : <ProgressPips total={total} current={index} done={done} />}
         <span className="bar-spacer" />
       </header>
 
       <div className="intro-body">
-        <p className="eyebrow">
-          Game {index + 1} of {total}
-        </p>
+        <p className="eyebrow">{endless ? 'Endless mode' : `Game ${index + 1} of ${total}`}</p>
         <div className={`intro-emoji bg-${SLOT_TONES[index % 3]} bob`} aria-hidden="true">
           {meta.emoji}
         </div>
@@ -37,7 +37,7 @@ export function Intro({ meta, index, total, done, onStart, onHome }: Props) {
           <div className="howto-label">How to play</div>
           <p>{meta.howTo}</p>
         </Card>
-        <p className="fine">One shot only. Your first score counts!</p>
+        <p className="fine">{endless ? 'Just for fun: not ranked, play as often as you like.' : 'One shot only. Your first score counts!'}</p>
       </div>
 
       <div className="intro-cta">

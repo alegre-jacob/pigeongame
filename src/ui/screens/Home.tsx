@@ -22,10 +22,11 @@ interface Props {
   onPlayAgain: () => void;
   onSeeResults: () => void;
   onOpenDev: () => void;
+  onEndless: () => void;
   onRollover: () => void;
 }
 
-export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlayAgain, onSeeResults, onOpenDev, onRollover }: Props) {
+export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlayAgain, onSeeResults, onOpenDev, onEndless, onRollover }: Props) {
   const next = run.results.findIndex((r) => r == null);
   const complete = next === -1;
   const started = run.results.some(Boolean) || run.started != null;
@@ -111,6 +112,12 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
             {cta}
           </Button>
         )}
+      </div>
+
+      <div className="home-endless">
+        <Button variant="ghost" size="sm" icon="♾️" onClick={onEndless}>
+          Endless mode
+        </Button>
       </div>
 
       <footer className="home-foot">

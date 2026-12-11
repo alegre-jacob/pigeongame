@@ -584,3 +584,12 @@
 .switch.on { background: var(--teal); }
 .switch.on span { transform: translateX(20px); }
 .home-cta { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+
+/* ---- Endless mode ---- */
+.endless { gap: 12px; }
+.endless-title { font-size: 26px; font-weight: 700; line-height: 1; }
+.endless-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; flex: 1; }
+.endless-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.endless-card:active { transform: translateY(2px); }
+.endless-how { font-size: 13px; line-height: 1.35; color: var(--ink-soft); font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.home-endless { display: flex; justify-content: center; }

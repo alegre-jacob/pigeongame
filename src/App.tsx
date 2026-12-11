@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import './ui/ui.css';
 import type { GameDetail, GameMeta } from './core/types';
-import { gameById } from './games/registry';
+import { GAMES, gameById } from './games/registry';
 import { dayNumber, todayKey } from './core/seed';
 import { overallScore } from './core/rank';
 import { sfx } from './core/audio';
@@ -31,6 +31,9 @@ import { Intro } from './ui/screens/Intro';
 import { Play } from './ui/screens/Play';
 import { GameResult } from './ui/screens/GameResult';
 import { DailySummary } from './ui/screens/DailySummary';
+import { EndlessMenu } from './ui/screens/EndlessMenu';
+import { EndlessResult } from './ui/screens/EndlessResult';
+import { loadEndless, randomSeed, recordEndless, type EndlessStats } from './services/endless';
 
 export default function App() {
   const [boot] = useState(() => {
@@ -61,6 +64,8 @@ function Game({ initial }: { initial: RunState }) {
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const [dev, setDevState] = useState<DevOptions>(loadDev);
   const [devOpen, setDevOpen] = useState(false);
+  const [endless, setEndless] = useState<EndlessStats>(loadEndless);
+  const endlessGames = useMemo(() => GAMES.filter((g) => g.ready), []);
   const inflight = useRef(new Set<string>());
   const runRef = useRef(run);
   runRef.current = run;
@@ -176,6 +181,17 @@ function Game({ initial }: { initial: RunState }) {
     setScreen(afterFinish(i, runRef.current.lineup.length, dev.showResults));
   };
 
+  const startEndless = (id: string) => {
+    sfx.select(7);
+    setScreen({ name: 'endless-play', id, seed: randomSeed(), nonce: Date.now() });
+  };
+
+  const finishEndless = (meta: GameMeta, score: number, detail?: GameDetail) => {
+    const res = recordEndless(meta.id, score, meta.higherIsBetter);
+    setEndless(res.stats);
+    setScreen({ name: 'endless-result', id: meta.id, score, detail, newBest: res.newBest, best: res.stats[meta.id].best });
+  };
+
   const setDev = (patch: Partial<DevOptions>) => {
     const next = { ...dev, ...patch };
     saveDev(next);
@@ -230,6 +246,7 @@ function Game({ initial }: { initial: RunState }) {
           onPlayAgain={playAgain}
           onSeeResults={() => setScreen({ name: 'summary' })}
           onOpenDev={() => setDevOpen(true)}
+          onEndless={() => setScreen({ name: 'endless' })}
           onRollover={rollover}
         />
       );
@@ -282,6 +299,63 @@ function Game({ initial }: { initial: RunState }) {
       );
       break;
     }
+    case 'endless':
+      body = (
+        <EndlessMenu
+          games={endlessGames}
+          stats={endless}
+          onPick={(id) => setScreen({ name: 'endless-intro', id })}
+          onHome={() => setScreen({ name: 'home' })}
+        />
+      );
+      break;
+    case 'endless-intro': {
+      const meta = gameById(screen.id);
+      body = meta ? (
+        <Intro
+          endless
+          meta={meta}
+          index={0}
+          total={0}
+          done={[]}
+          onStart={() => startEndless(meta.id)}
+          onHome={() => setScreen({ name: 'endless' })}
+        />
+      ) : null;
+      break;
+    }
+    case 'endless-play': {
+      const meta = gameById(screen.id);
+      body = meta ? (
+        <Play
+          key={screen.nonce}
+          endless
+          meta={meta}
+          index={0}
+          total={0}
+          done={[]}
+          seed={screen.seed}
+          onFinish={(score, detail) => finishEndless(meta, score, detail)}
+          onQuit={() => setScreen({ name: 'endless' })}
+        />
+      ) : null;
+      break;
+    }
+    case 'endless-result': {
+      const meta = gameById(screen.id);
+      body = meta ? (
+        <EndlessResult
+          meta={meta}
+          score={screen.score}
+          detail={screen.detail}
+          newBest={screen.newBest}
+          best={screen.best}
+          onAgain={() => startEndless(meta.id)}
+          onMenu={() => setScreen({ name: 'endless' })}
+        />
+      ) : null;
+      break;
+    }
     case 'summary':
       body = (
         <DailySummary
@@ -301,7 +375,7 @@ function Game({ initial }: { initial: RunState }) {
 
   return (
     <div className="app-shell">
-      <div key={screen.name + ('index' in screen ? screen.index : '')} className="screen-wrap">
+      <div key={screen.name + ('index' in screen ? screen.index : '') + ('id' in screen ? screen.id : '')} className="screen-wrap">
         {body}
       </div>
       <DevPanel open={devOpen} options={dev} onChange={setDev} onReset={resetToday} onClose={() => setDevOpen(false)} />

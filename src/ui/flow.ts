@@ -1,4 +1,5 @@
 /** Pure screen-flow rules for the App state machine (unit tested). */
+import type { GameDetail } from '../core/types';
 import { dailyLineup } from '../core/rotation';
 import { gameSeed } from '../core/seed';
 import { gameById } from '../games/registry';
@@ -9,7 +10,12 @@ export type Screen =
   | { name: 'intro'; index: number }
   | { name: 'play'; index: number; nonce: number }
   | { name: 'result'; index: number }
-  | { name: 'summary' };
+  | { name: 'summary' }
+  // Endless mode: separate from the daily run.
+  | { name: 'endless' }
+  | { name: 'endless-intro'; id: string }
+  | { name: 'endless-play'; id: string; seed: number; nonce: number }
+  | { name: 'endless-result'; id: string; score: number; detail?: GameDetail; newBest: boolean; best: number | null };
 
 /** Where to go once game `index` has finished (after its end animation). */
 export function afterFinish(index: number, total: number, showResults: boolean): Screen {
