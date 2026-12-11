@@ -210,7 +210,7 @@ const game: GameModule = {
 
     const inSlider = (x: number, y: number) => {
       const s = L().slot;
-      return Math.abs(x - s.x) <= s.w / 2 + 12 && y >= s.top - 10 && y <= s.bottom + 10;
+      return Math.abs(x - s.x) <= s.w / 2 + 8 && y >= s.top - 10 && y <= s.bottom + 10;
     };
     const inSpinBtn = (x: number, y: number) => {
       const s = L().spin;

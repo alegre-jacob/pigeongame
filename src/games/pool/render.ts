@@ -37,7 +37,7 @@ export interface Layout {
 export function computeLayout(W: number, H: number): Layout {
   const topPad = 46;
   const bottomPad = 58;
-  const gut = 50;
+  const gut = 56;
   const rail = 17;
   const sc = Math.min((W - 2 * gut - 2 * rail) / TABLE_W, (H - topPad - bottomPad - 2 * rail) / TABLE_H, 4.2);
   const tw = TABLE_W * sc;
@@ -50,7 +50,7 @@ export function computeLayout(W: number, H: number): Layout {
   const ty = fy + rail;
   return {
     W, H, sc, tx, ty, tw, th, rail, fx, fy, fw, fh,
-    slot: { x: Math.max(20, fx - 27), top: ty + th * 0.03, bottom: ty + th * 0.97, w: 32 },
+    slot: { x: Math.max(25, fx - 31), top: ty + th * 0.03, bottom: ty + th * 0.97, w: 46 },
     spin: { x: Math.min(W - 22, fx + fw + 24), y: ty + th * 0.18, r: 19 },
     trayY: fy + fh + 30,
   };
@@ -426,92 +426,96 @@ export function drawTray(g: CanvasRenderingContext2D, L: Layout, own: number[], 
   }
 }
 
-/** Stick geometry inside the slot: length, rest tip y, and how far it can be pulled down (px). */
+/** The stick is exactly as long as the box; pulling slides it down and out of the bottom (clipped). */
 export function stickGeom(L: Layout) {
-  const s = L.slot;
-  const h = s.bottom - s.top;
-  const len = h * 0.64;
-  const rest = s.top + 12;
-  return { len, rest, travel: h - len - 24 };
+  const h = L.slot.bottom - L.slot.top;
+  return { len: h, rest: L.slot.top, travel: h * 0.86 };
 }
 
-/** The physical cue in its slot: drag it DOWN to pull back (power). power is 0..1 of the pull travel. */
-export function drawPowerStick(g: CanvasRenderingContext2D, L: Layout, power: number, enabled: boolean, active: boolean, t: number) {
+/** Fixed-size grey box with a cue inside. Drag DOWN to pull back: the stick slides out of the bottom edge. */
+export function drawPowerStick(g: CanvasRenderingContext2D, L: Layout, power: number, enabled: boolean, _active: boolean, _t: number) {
+  void _active;
+  void _t;
   const s = L.slot;
-  const { len, rest, travel } = stickGeom(L);
+  const { len, travel } = stickGeom(L);
+  const bx = s.x - s.w / 2;
+  const h = s.bottom - s.top;
+  const rad = 14;
   g.save();
   g.globalAlpha = enabled ? 1 : 0.4;
-  // slot
+  // sticker shadow + box
   g.fillStyle = INK;
-  roundRect(g, s.x - s.w / 2, s.top + 3, s.w, s.bottom - s.top, s.w / 2);
+  roundRect(g, bx, s.top + 3, s.w, h, rad);
   g.fill();
-  roundRect(g, s.x - s.w / 2, s.top, s.w, s.bottom - s.top, s.w / 2);
-  g.fillStyle = '#fff';
+  roundRect(g, bx, s.top, s.w, h, rad);
+  g.fillStyle = '#D8DBE6';
   g.fill();
-  g.lineWidth = 2.5;
-  g.strokeStyle = INK;
-  g.stroke();
-  // power glow behind the stick: from the rest tip down to the pulled tip
-  const tipY = rest + power * travel;
+  // everything inside is clipped to the box
+  g.save();
+  roundRect(g, bx, s.top, s.w, h, rad);
+  g.clip();
+  // power tint behind the stick
   if (power > 0.005) {
-    g.save();
-    roundRect(g, s.x - s.w / 2 + 3, s.top + 3, s.w - 6, s.bottom - s.top - 6, s.w / 2 - 3);
-    g.clip();
-    const grad = g.createLinearGradient(0, rest, 0, rest + travel);
+    const grad = g.createLinearGradient(0, s.top, 0, s.bottom);
     grad.addColorStop(0, C.sun);
     grad.addColorStop(1, C.coral);
+    g.globalAlpha *= 0.35 + 0.25 * power;
     g.fillStyle = grad;
-    g.globalAlpha *= 0.55 + 0.25 * power;
-    g.fillRect(s.x - s.w / 2, rest - 6, s.w, tipY - rest + len * 0.5);
-    g.restore();
+    g.fillRect(bx, s.top, s.w, h * (0.15 + 0.85 * power));
+    g.globalAlpha = enabled ? 1 : 0.4;
   }
-  // tick marks every 10% of the pull
-  g.strokeStyle = 'rgba(31,37,68,0.35)';
-  g.lineWidth = 1.5;
-  for (let i = 0; i <= 10; i++) {
-    const yy = rest + (travel * i) / 10;
-    g.beginPath();
-    g.moveTo(s.x + s.w / 2 - 9, yy);
-    g.lineTo(s.x + s.w / 2 - (i % 5 === 0 ? 3 : 5.5), yy);
-    g.stroke();
-  }
-  // the stick: tip up (toward the table), butt down
-  const bob = enabled && !active && power === 0 ? Math.sin(t * 4) * 2 : 0;
-  const y0 = tipY + bob;
-  const y1 = y0 + len;
-  const w0 = 3.2;
-  const w1 = 7.2;
+  // the stick, same length as the box, tip up; offset down by the pull
+  const y0 = s.top + power * travel;
+  const wTip = 3.5;
+  const wButt = 8;
+  const sx = s.x;
   const quad = (a: number, b: number, fill: string) => {
-    const ya = y0 + (y1 - y0) * a;
-    const yb = y0 + (y1 - y0) * b;
-    const wa = w0 + (w1 - w0) * a;
-    const wb = w0 + (w1 - w0) * b;
+    const ya = y0 + len * a;
+    const yb = y0 + len * b;
+    const wa = wTip + (wButt - wTip) * a;
+    const wb = wTip + (wButt - wTip) * b;
     g.beginPath();
-    g.moveTo(s.x - wa, ya);
-    g.lineTo(s.x + wa, ya);
-    g.lineTo(s.x + wb, yb);
-    g.lineTo(s.x - wb, yb);
+    g.moveTo(sx - wa, ya);
+    g.lineTo(sx + wa, ya);
+    g.lineTo(sx + wb, yb);
+    g.lineTo(sx - wb, yb);
     g.closePath();
     g.fillStyle = fill;
     g.fill();
   };
   g.lineJoin = 'round';
   g.beginPath();
-  g.moveTo(s.x - w0, y0);
-  g.lineTo(s.x + w0, y0);
-  g.lineTo(s.x + w1, y1);
-  g.lineTo(s.x - w1, y1);
+  g.moveTo(sx - wTip, y0);
+  g.lineTo(sx + wTip, y0);
+  g.lineTo(sx + wButt, y0 + len);
+  g.lineTo(sx - wButt, y0 + len);
   g.closePath();
   g.lineWidth = 2.5;
   g.strokeStyle = INK;
   g.stroke();
-  quad(0, 1, C.sand);
-  quad(0.62, 1, C.coral);
-  quad(0.6, 0.63, INK);
-  quad(0.72, 0.745, '#fff');
-  quad(0.8, 0.825, '#fff');
-  quad(0, 0.03, C.sky);
-  quad(0.03, 0.06, '#fff');
+  quad(0, 1, '#F4E6C8');
+  quad(0.6, 1, '#3A3F66');
+  quad(0.595, 0.615, INK);
+  quad(0.72, 0.735, C.coral);
+  quad(0.86, 0.875, C.coral);
+  quad(0, 0.012, C.sky);
+  quad(0.012, 0.03, '#fff');
+  // faint divider bands across the full width (about 6 sections), over the stick like tick bands
+  g.strokeStyle = 'rgba(31,37,68,0.28)';
+  g.lineWidth = 1.5;
+  for (let i = 1; i < 6; i++) {
+    const yy = s.top + (h * i) / 6;
+    g.beginPath();
+    g.moveTo(bx, yy);
+    g.lineTo(bx + s.w, yy);
+    g.stroke();
+  }
+  g.restore();
+  // outline last so the clip edge is crisp
+  roundRect(g, bx, s.top, s.w, h, rad);
+  g.lineWidth = 2.5;
+  g.strokeStyle = INK;
+  g.stroke();
   g.fillStyle = INK;
   g.font = `700 10px ${theme.font.display}`;
   g.textAlign = 'center';
