@@ -497,8 +497,6 @@ export function drawPowerStick(g: CanvasRenderingContext2D, L: Layout, power: nu
   quad(0, 1, '#F4E6C8');
   quad(0.6, 1, '#3A3F66');
   quad(0.595, 0.615, INK);
-  quad(0.72, 0.735, C.coral);
-  quad(0.86, 0.875, C.coral);
   quad(0, 0.012, C.sky);
   quad(0.012, 0.03, '#fff');
   // faint divider bands across the full width (about 6 sections), over the stick like tick bands
