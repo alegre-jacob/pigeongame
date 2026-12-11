@@ -56,6 +56,16 @@ export const GAME_INFO: Record<string, GameInfo> = {
     scoring: 'Points out of 30',
     scoringIcon: 'target',
   },
+  basketball: {
+    tagline: 'Sink as many baskets as you can in 45 seconds.',
+    steps: [
+      'Press the ball and flick up. Flick speed sets distance; flick direction sets aim.',
+      'Swishes get a pop, and every basket counts.',
+      'The hoop starts sliding at 5 baskets and speeds up at 10, so lead your shot.',
+    ],
+    scoring: 'Most baskets in 45s',
+    scoringIcon: 'clock',
+  },
   darts: {
     tagline: 'Nine darts, three rounds. Highest total wins.',
     steps: [
