@@ -125,13 +125,20 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     haptic(6);
   };
 
-  const submit = () => {
+  /** `clearAlways` (keyboard Enter): wipe the typed word even when it's rejected, so the next one can be typed straight away. */
+  const submit = (clearAlways = false) => {
     const w = word();
     if (w.length < MIN_LEN) {
+      if (!w.length) return;
       scene.shake = 0.18;
       say('Too short', 'bad');
       sfx.bad();
       haptic([12, 45, 12]);
+      if (clearAlways) {
+        scene.slots = [];
+        scene.slotAge = [];
+        updateState();
+      }
       return;
     }
     const c = slotRect(scene.L, Math.floor(w.length / 2));
@@ -161,6 +168,10 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       say('Not a word', 'bad');
       sfx.bad();
       haptic([12, 45, 12]);
+      if (clearAlways) {
+        scene.slots = [];
+        scene.slotAge = [];
+      }
     }
     updateState();
   };
@@ -168,7 +179,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   const press = (id: BtnId) => {
     if (id === 'shuffle') doShuffle();
     else if (id === 'clear') clear();
-    else submit();
+    else submit(false);
   };
 
   const detach = attachDrag(el, {
@@ -254,7 +265,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     } else if (k === 'Backspace') removeAt(scene.slots.length - 1);
     else if (k === 'Escape') clear();
     else if (e.repeat) return;
-    else if (k === 'Enter') submit();
+    else if (k === 'Enter') submit(true);
     else doShuffle();
   };
   window.addEventListener('keydown', onKey);
