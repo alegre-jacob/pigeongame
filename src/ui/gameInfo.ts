@@ -26,6 +26,16 @@ export const GAME_INFO: Record<string, GameInfo> = {
     scoring: 'Most points in 60s',
     scoringIcon: 'clock',
   },
+  anagrams: {
+    tagline: 'Spell as many words as you can from six letters.',
+    steps: [
+      'Tap letters (or type) to build a word, then press Enter.',
+      'Words need 3–6 letters. Shuffle if you get stuck.',
+      'There is always a 6-letter word hiding in there. You have 60 seconds.',
+    ],
+    scoring: 'Most points in 60s',
+    scoringIcon: 'clock',
+  },
   minigolf: {
     tagline: 'One hole a day, par 4 or 5.',
     steps: [
