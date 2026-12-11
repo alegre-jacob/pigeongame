@@ -43,49 +43,62 @@ export interface Pocket {
   y: number;
   r: number;
   corner: boolean;
-  /** unit vector pointing out of the table through the mouth */
+  /** unit vector pointing out of the table through the pocket */
   ax: number;
   ay: number;
-  /** mouth centre and the two jaw tips (the mouth width is the distance between the tips) */
+  /** mouth centre (midpoint of the jaw tips) */
   mx: number;
   my: number;
+  /** jaw tips (where the angled cuts meet the hole circle) and rail ends (where the straight rubber stops) */
   tips: [number, number][];
-  /** outline of the dark cavity behind the rail ends: rail end, tip, back, back, tip, rail end */
-  cavity: [number, number][];
+  ends: [number, number][];
+}
+
+/** A straight stretch of rubber: face chain tip -> end -> end -> tip, plus the outward normal of the rail. */
+export interface Rubber {
+  chain: [number, number][];
+  nx: number;
+  ny: number;
 }
 
 /**
- * Boundary geometry, shared by physics, rendering and table generation. Every cushion is a line segment
- * (the ball tests as a capsule against them): long rails between mouths, short jaw facings that run from each
- * rail end out to the jaw tip, and closed back walls behind each mouth so nothing can ever leave the table.
+ * Boundary geometry shared by physics, rendering and table generation, in the classic mobile-pool layout:
+ * round holes at the corners (centre 0.4R outside the felt corner, radius 2R) and on the rail line at the sides
+ * (radius 1.8R). The rubber runs straight along each rail and ends in a short angled cut (45 degrees at the
+ * corners, ~25 at the sides) that stops exactly on the hole circle. Every cushion is a line segment tested as a
+ * capsule; a far outer box (never visible) closes the world.
  */
 export const CUSHIONS: Seg[] = [];
 export const POCKETS: Pocket[] = [];
+export const RUBBER: Rubber[] = [];
 
-const CORNER_A0 = 9.4; // rail end -> corner: mouth = A0*sqrt2 = 13.3 = 2.2 ball diameters
-const CORNER_T = 3.6; // jaw runs 45deg out past the rail line by this much
-const SIDE_HW = 6.9; // mouth = 13.8 = 2.3 ball diameters
-const SIDE_S0 = 9.2; // rail end distance from the side-pocket centre line
-const SIDE_TS = 1.2; // jaw angles slightly outward
-const HOLE_R = 3.6;
-const HOLE_D = 3.6; // hole centre sits this far beyond the mouth line (hole edge touches the mouth)
-const CAVITY_D = 6.5;
+const CORNER_OFF = 0.4 * BALL_R;
+const CORNER_HOLE_R = 2 * BALL_R;
+const CORNER_END = 8.0;
+const SIDE_OFF = 0.3 * BALL_R;
+const SIDE_HOLE_R = 1.8 * BALL_R;
+const SIDE_END = 7.4;
+const SIDE_ANGLE = (25 * Math.PI) / 180;
 const seg = (ax: number, ay: number, bx: number, by: number) => CUSHIONS.push({ ax, ay, bx, by });
 
-function addPocket(corner: boolean, e1: [number, number], t1: [number, number], e2: [number, number], t2: [number, number], ux: number, uy: number) {
-  const b1: [number, number] = [t1[0] + ux * CAVITY_D, t1[1] + uy * CAVITY_D];
-  const b2: [number, number] = [t2[0] + ux * CAVITY_D, t2[1] + uy * CAVITY_D];
+/** First point along E + s*d (s >= 0) on the circle (C, r); falls back to the closest approach. */
+function onCircle(e: [number, number], d: [number, number], cx: number, cy: number, r: number): [number, number] {
+  const fx = e[0] - cx;
+  const fy = e[1] - cy;
+  const b = fx * d[0] + fy * d[1];
+  const c = fx * fx + fy * fy - r * r;
+  const disc = b * b - c;
+  const sPar = disc >= 0 ? -b - Math.sqrt(disc) : -b;
+  const s2 = Math.max(0, sPar);
+  return [e[0] + d[0] * s2, e[1] + d[1] * s2];
+}
+
+function addPocket(corner: boolean, cx: number, cy: number, r: number, e1: [number, number], d1: [number, number], e2: [number, number], d2: [number, number], ux: number, uy: number) {
+  const t1 = onCircle(e1, d1, cx, cy, r);
+  const t2 = onCircle(e2, d2, cx, cy, r);
   seg(e1[0], e1[1], t1[0], t1[1]);
   seg(e2[0], e2[1], t2[0], t2[1]);
-  seg(t1[0], t1[1], b1[0], b1[1]);
-  seg(t2[0], t2[1], b2[0], b2[1]);
-  seg(b1[0], b1[1], b2[0], b2[1]);
-  const mx = (t1[0] + t2[0]) / 2;
-  const my = (t1[1] + t2[1]) / 2;
-  POCKETS.push({
-    x: mx + ux * HOLE_D, y: my + uy * HOLE_D, r: HOLE_R, corner, ax: ux, ay: uy, mx, my,
-    tips: [t1, t2], cavity: [e1, t1, b1, b2, t2, e2],
-  });
+  POCKETS.push({ x: cx, y: cy, r, corner, ax: ux, ay: uy, mx: (t1[0] + t2[0]) / 2, my: (t1[1] + t2[1]) / 2, tips: [t1, t2], ends: [e1, e2] });
 }
 
 // order: TL, TR, ML, MR, BL, BR
@@ -94,20 +107,19 @@ function addPocket(corner: boolean, e1: [number, number], t1: [number, number], 
   const corner = (cx: number, cy: number) => {
     const ix = cx === 0 ? 1 : -1;
     const iy = cy === 0 ? 1 : -1;
+    const d: [number, number] = [-ix * s2, -iy * s2];
     addPocket(
-      true,
-      [cx, cy + iy * CORNER_A0], [cx - ix * CORNER_T, cy + iy * (CORNER_A0 - CORNER_T)],
-      [cx + ix * CORNER_A0, cy], [cx + ix * (CORNER_A0 - CORNER_T), cy - iy * CORNER_T],
-      -ix * s2, -iy * s2,
+      true, cx - (ix * CORNER_OFF) / Math.SQRT2, cy - (iy * CORNER_OFF) / Math.SQRT2, CORNER_HOLE_R,
+      [cx, cy + iy * CORNER_END], d, [cx + ix * CORNER_END, cy], d, d[0], d[1],
     );
   };
   const side = (cx: number) => {
     const ix = cx === 0 ? 1 : -1;
     const cy = TABLE_H / 2;
     addPocket(
-      false,
-      [cx, cy - SIDE_S0], [cx - ix * SIDE_TS, cy - SIDE_HW],
-      [cx, cy + SIDE_S0], [cx - ix * SIDE_TS, cy + SIDE_HW],
+      false, cx - ix * SIDE_OFF, cy, SIDE_HOLE_R,
+      [cx, cy - SIDE_END], [-ix * Math.sin(SIDE_ANGLE), Math.cos(SIDE_ANGLE)],
+      [cx, cy + SIDE_END], [-ix * Math.sin(SIDE_ANGLE), -Math.cos(SIDE_ANGLE)],
       -ix, 0,
     );
   };
@@ -117,15 +129,28 @@ function addPocket(corner: boolean, e1: [number, number], t1: [number, number], 
   side(TABLE_W);
   corner(0, TABLE_H);
   corner(TABLE_W, TABLE_H);
-  const c = CORNER_A0;
+  const [tl, tr, ml, mr, bl, br] = POCKETS;
+  const c = CORNER_END;
   const m = TABLE_H / 2;
-  // long rails between the mouths
-  seg(c, 0, TABLE_W - c, 0);
-  seg(c, TABLE_H, TABLE_W - c, TABLE_H);
-  for (const x of [0, TABLE_W]) {
-    seg(x, c, x, m - SIDE_S0);
-    seg(x, m + SIDE_S0, x, TABLE_H - c);
-  }
+  const rub = (a: Pocket, ai: number, b: Pocket, bi: number, nx: number, ny: number) => {
+    const chain: [number, number][] = [a.tips[ai], a.ends[ai], b.ends[bi], b.tips[bi]];
+    RUBBER.push({ chain, nx, ny });
+    seg(a.ends[ai][0], a.ends[ai][1], b.ends[bi][0], b.ends[bi][1]);
+  };
+  // pocket.ends index: 0 = the end on the vertical rail (corners) / upper (sides); 1 = the end on the horizontal rail / lower
+  rub(tl, 1, tr, 1, 0, -1);
+  rub(bl, 1, br, 1, 0, 1);
+  rub(tl, 0, ml, 0, -1, 0);
+  rub(ml, 1, bl, 0, -1, 0);
+  rub(tr, 0, mr, 0, 1, 0);
+  rub(mr, 1, br, 0, 1, 0);
+  void c;
+  void m;
+  // closure far behind the holes (never visible; a ball is always dropped long before it could reach it)
+  seg(-10, -10, TABLE_W + 10, -10);
+  seg(TABLE_W + 10, -10, TABLE_W + 10, TABLE_H + 10);
+  seg(TABLE_W + 10, TABLE_H + 10, -10, TABLE_H + 10);
+  seg(-10, TABLE_H + 10, -10, -10);
 }
 
 export interface Ball {
@@ -156,6 +181,11 @@ export type PhysEvent =
 export interface ShotLog {
   firstContact: number | null;
   pocketed: { id: number; pocket: number }[];
+  /** the player's draw/follow (-1..1), the shot direction, and whether the cue ball has had its first collision */
+  spinY: number;
+  dx: number;
+  dy: number;
+  cueHit: boolean;
 }
 
 export interface World {
@@ -198,7 +228,7 @@ export function createWorld(cue: { x: number; y: number }, others: { id: number;
     time: 0,
     moving: false,
     maxSpeed: 0,
-    shot: { firstContact: null, pocketed: [] },
+    shot: { firstContact: null, pocketed: [], spinY: 0, dx: 0, dy: 0, cueHit: false },
   };
 }
 
@@ -223,13 +253,32 @@ export function shoot(w: World, angle: number, power: number, spin: Spin = { x: 
   cue.wx = -dy * wa;
   cue.wy = dx * wa;
   cue.wz = -s * 1.5 * (speed / BALL_R);
-  w.shot = { firstContact: null, pocketed: [] };
+  w.shot = { firstContact: null, pocketed: [], spinY: b, dx, dy, cueHit: false };
   w.moving = true;
   w.maxSpeed = speed;
 }
 
 /** Translational + rotational kinetic energy of one ball (per unit mass). */
 const keOf = (b: Ball) => 0.5 * (b.vx * b.vx + b.vy * b.vy) + 0.2 * BALL_R * BALL_R * (b.wx * b.wx + b.wy * b.wy + b.wz * b.wz);
+
+/**
+ * Anti-surprise rule: if the leftover spin would make friction speed the ball up at any point of the slide
+ * (topspin/backspin left over from before the impact), drop it to plain rolling for the current velocity.
+ * Spin that only slows the ball is kept. Only ever removes energy.
+ */
+function calmSpin(b: Ball) {
+  const R = BALL_R;
+  // slip u = v - (spin expressed as a velocity); friction pushes v along -u until u = 0 (v moves 2/7 of the way)
+  const ux = b.vx - b.wy * R;
+  const uy = b.vy + b.wx * R;
+  const us = Math.hypot(ux, uy);
+  if (us < 1e-9) return;
+  // speed falls monotonically iff the ball is still moving along u at the end of the slide
+  if ((b.vx * ux + b.vy * uy) / us - (2 / 7) * us < 0) {
+    b.wx = -b.vy / R;
+    b.wy = b.vx / R;
+  }
+}
 
 function advance(b: Ball) {
   const R = BALL_R;
@@ -317,6 +366,7 @@ function cushion(w: World, b: Ball, nx: number, ny: number) {
   b.wx += -dvy / R;
   b.wy += dvx / R;
   b.wz -= (2.5 * LEVER * dvt) / R;
+  calmSpin(b);
   const k1 = keOf(b);
   if (k1 > k0) {
     const s = Math.sqrt(k0 / k1);
@@ -398,11 +448,37 @@ function collide(w: World, a: Ball, b: Ball) {
   b.y += ny * push;
   const vn = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
   if (vn <= 0) return;
+  const e0 = keOf(a) + keOf(b);
+  const cueIn = a.id === 0 ? Math.hypot(a.vx, a.vy) : b.id === 0 ? Math.hypot(b.vx, b.vy) : 0;
   const j = ((1 + E_BALL) / 2) * vn;
   a.vx -= j * nx;
   a.vy -= j * ny;
   b.vx += j * nx;
   b.vy += j * ny;
+  // no leftover topspin may push a ball faster after the hit
+  calmSpin(a);
+  calmSpin(b);
+  // the cue ball's first hit: the player's draw/follow becomes a deliberate extra spin along the shot line
+  if (!w.shot.cueHit && (a.id === 0 || b.id === 0)) {
+    w.shot.cueHit = true;
+    const cue = a.id === 0 ? a : b;
+    const extra = (1.5 * w.shot.spinY * cueIn) / BALL_R;
+    if (extra !== 0) {
+      const wx0 = cue.wx;
+      const wy0 = cue.wy;
+      let f = 1;
+      for (let k = 0; k < 8; k++) {
+        cue.wx = wx0 - w.shot.dy * extra * f;
+        cue.wy = wy0 + w.shot.dx * extra * f;
+        if (keOf(a) + keOf(b) <= e0 * (1 + 1e-9)) break;
+        f *= 0.5;
+        if (k === 7) {
+          cue.wx = wx0;
+          cue.wy = wy0;
+        }
+      }
+    }
+  }
   a.mv = b.mv = true;
   if (w.shot.firstContact === null) {
     if (a.id === 0) w.shot.firstContact = b.id;

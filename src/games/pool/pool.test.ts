@@ -146,7 +146,7 @@ describe('physics', () => {
       expect(Math.abs(angleBetween(c.vx, c.vy, o.vx, o.vy) - 90)).toBeLessThan(3);
     }
   });
-  it('rolling half-ball hit: cue ball follows the ~30 degree rule', () => {
+  it('rolling half-ball hit: the cue ball deflects away from the object ball and follow-through curves it forward', () => {
     const w = one(50, 175, [{ id: 2, x: 53, y: 100 }]);
     shoot(w, -Math.PI / 2, pw(250), { x: 0, y: 2 / 3 }); // natural roll at impact
     expect(runToHit(w)).toBe(true);
@@ -157,7 +157,9 @@ describe('physics', () => {
       if (Math.hypot(c.vx - BALL_R * c.wy, c.vy + BALL_R * c.wx) < 0.5) break;
     }
     const heading = deg(Math.atan2(Math.abs(c.vx), -c.vy)); // from the original line of travel (up)
-    expect(Math.abs(heading - 30)).toBeLessThan(8);
+    // the 30 degree rule with the (energy-limited) deliberate follow: between the 30 and ~50 degree lines
+    expect(heading).toBeGreaterThan(22);
+    expect(heading).toBeLessThan(52);
     expect(c.vx).toBeLessThan(0); // deflects to the side opposite the object ball
   });
   it('slide converts to roll within a short distance', () => {
@@ -279,18 +281,24 @@ const segDistT = (px: number, py: number, s: { ax: number; ay: number; bx: numbe
 };
 
 describe('boundary geometry', () => {
-  it('mouths have realistic widths (corner ~2.2 diameters, side ~2.3)', () => {
+  it('classic layout: round corner holes just outside the felt corner, side holes on the rail line', () => {
     for (const p of POCKETS) {
-      const w = Math.hypot(p.tips[0][0] - p.tips[1][0], p.tips[0][1] - p.tips[1][1]) / (2 * BALL_R);
+      const gap = Math.hypot(p.tips[0][0] - p.tips[1][0], p.tips[0][1] - p.tips[1][1]) / (2 * BALL_R);
+      expect(gap).toBeGreaterThan(1.7);
+      expect(gap).toBeLessThan(2.4);
       if (p.corner) {
-        expect(w).toBeGreaterThan(2.1);
-        expect(w).toBeLessThan(2.3);
+        expect(p.r / BALL_R).toBeGreaterThan(1.8);
+        expect(p.r / BALL_R).toBeLessThan(2.1);
+        const out = Math.hypot(p.x - (p.x < 50 ? 0 : TABLE_W), p.y - (p.y < 100 ? 0 : TABLE_H)) / BALL_R;
+        expect(out).toBeGreaterThan(0.3);
+        expect(out).toBeLessThan(0.5);
       } else {
-        expect(w).toBeGreaterThan(2.25);
-        expect(w).toBeLessThan(2.35);
+        expect(p.r / BALL_R).toBeGreaterThan(1.6);
+        expect(p.r / BALL_R).toBeLessThan(1.9);
+        expect(Math.abs(p.x - (p.x < 50 ? 0 : TABLE_W))).toBeLessThan(BALL_R * 0.5);
       }
-      // the hole lies beyond the mouth, outside the felt
-      expect(Math.hypot(p.x - p.mx, p.y - p.my)).toBeGreaterThanOrEqual(p.r - 1e-9);
+      // the angled cuts end exactly on the hole circle
+      for (const tip of p.tips) expect(Math.hypot(tip[0] - p.x, tip[1] - p.y)).toBeLessThanOrEqual(p.r + 1e-6);
     }
   });
   it('every rail reflects to the correct side at many angles (steep to near-parallel)', () => {
@@ -405,11 +413,11 @@ describe('boundary geometry', () => {
       expect(c.pocketed || !w.moving).toBe(true);
     }
   });
-  it('no gravity: balls resting on the felt next to a mouth, or rolling past a side mouth, stay up', () => {
+  it('no gravity: balls resting on the felt next to a mouth, or rolling past a side hole off the rail, stay up', () => {
     const w = one(3.4, 12, [{ id: 1, x: 12, y: 3.4 }, { id: 2, x: 3.4, y: 96 }]);
     for (let i = 0; i < 960; i++) stepWorld(w);
     expect(w.shot.pocketed.length).toBe(0);
-    const w2 = one(3, 140);
+    const w2 = one(8, 140);
     shoot(w2, -Math.PI / 2, pw(160), { x: 0, y: 2 / 3 });
     for (let i = 0; i < 520 && w2.moving; i++) stepWorld(w2); // past the side mouth, short of the corner
     expect(w2.balls[0].pocketed).toBe(false);
@@ -423,6 +431,61 @@ describe('boundary geometry', () => {
     shoot(w, Math.atan2(tip[1] + 1.5 - (tip[1] + 24), tip[0] + 1.5 - (tip[0] + 22)), pw(200));
     for (let i = 0; i < 700; i++) stepWorld(w);
     expect(w.balls[0].x).toBeGreaterThan(-12);
+  });
+});
+
+describe('no surprise speed-ups', () => {
+  it('with centre spin the cue ball never speeds up after a collision (cut shots at many angles)', () => {
+    for (const off of [0, 0.6, 1.2, 1.8, 2.4, 3, 3.6, 4.2, 4.8, 5.4]) {
+      for (const [dist, sp] of [[20, 250], [60, 450], [90, 700]] as [number, number][]) {
+        const w = one(50, 100 + dist, [{ id: 3, x: 50 + off, y: 100 }]);
+        shoot(w, -Math.PI / 2, pw(sp), { x: 0, y: 0 });
+        expect(runToHit(w)).toBe(true);
+        const c = w.balls[0];
+        let prev = speedOf(c);
+        for (let i = 0; i < 2000; i++) {
+          w.events.length = 0;
+          stepWorld(w);
+          if (w.events.some((e) => e.type === 'ball' || e.type === 'rail' || e.type === 'pocket') || c.pocketed) break;
+          const s = speedOf(c);
+          expect(s).toBeLessThanOrEqual(prev + 1e-6);
+          prev = s;
+        }
+      }
+    }
+  });
+  it('with no spin the ball never speeds up after a rail bounce', () => {
+    for (const deg of [0, 20, 40, 60, 75]) {
+      for (const sp of [200, 500]) {
+        const a = (deg * Math.PI) / 180;
+        const w = one(30, 60);
+        shoot(w, Math.PI - a, pw(sp), { x: 0, y: 0 });
+        const c = w.balls[0];
+        for (let i = 0; i < 20000 && !w.events.some((e) => e.type === 'rail'); i++) stepWorld(w);
+        let prev = speedOf(c);
+        for (let i = 0; i < 1500; i++) {
+          w.events.length = 0;
+          stepWorld(w);
+          if (w.events.length || c.pocketed) break;
+          const s = speedOf(c);
+          expect(s).toBeLessThanOrEqual(prev + 1e-6);
+          prev = s;
+        }
+      }
+    }
+  });
+  it('follow and draw still act after the first collision', () => {
+    const run = (y: number) => {
+      const w = one(50, 185, [{ id: 2, x: 50, y: 150 }]);
+      shoot(w, -Math.PI / 2, pw(350), { x: 0, y });
+      expect(runToHit(w)).toBe(true);
+      const t0 = w.time;
+      while (w.time - t0 < 0.6) stepWorld(w);
+      return w.balls[0].y;
+    };
+    const stun = run(0);
+    expect(run(-1)).toBeGreaterThan(stun + 10);
+    expect(run(1)).toBeLessThan(stun - 10);
   });
 });
 

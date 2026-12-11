@@ -1,5 +1,5 @@
 import { roundRect, theme } from '../../core/theme';
-import { BALL_R, CUSHIONS, POCKETS, TABLE_H, TABLE_W } from './physics';
+import { BALL_R, POCKETS, RUBBER, TABLE_H, TABLE_W } from './physics';
 import type { Group } from './table';
 import type { Ball } from './physics';
 
@@ -28,7 +28,8 @@ export interface Layout {
   fy: number;
   fw: number;
   fh: number;
-  slider: { x: number; y0: number; y1: number; w: number };
+  /** the tall slot on the left that holds the pull-back cue stick */
+  slot: { x: number; top: number; bottom: number; w: number };
   spin: { x: number; y: number; r: number };
   trayY: number;
 }
@@ -36,7 +37,7 @@ export interface Layout {
 export function computeLayout(W: number, H: number): Layout {
   const topPad = 46;
   const bottomPad = 58;
-  const gut = 46;
+  const gut = 50;
   const rail = 17;
   const sc = Math.min((W - 2 * gut - 2 * rail) / TABLE_W, (H - topPad - bottomPad - 2 * rail) / TABLE_H, 4.2);
   const tw = TABLE_W * sc;
@@ -49,7 +50,7 @@ export function computeLayout(W: number, H: number): Layout {
   const ty = fy + rail;
   return {
     W, H, sc, tx, ty, tw, th, rail, fx, fy, fw, fh,
-    slider: { x: Math.max(20, fx - 24), y0: ty + th * 0.1, y1: ty + th * 0.7, w: 28 },
+    slot: { x: Math.max(20, fx - 27), top: ty + th * 0.03, bottom: ty + th * 0.97, w: 32 },
     spin: { x: Math.min(W - 22, fx + fw + 24), y: ty + th * 0.18, r: 19 },
     trayY: fy + fh + 30,
   };
@@ -100,14 +101,6 @@ export function drawTable(g: CanvasRenderingContext2D, L: Layout, called: number
       g.fill();
     }
   }
-  // cushions
-  const cu = 6;
-  roundRect(g, L.tx - cu, L.ty - cu, L.tw + 2 * cu, L.th + 2 * cu, 12);
-  g.fillStyle = CUSHION;
-  g.fill();
-  g.lineWidth = 2;
-  g.strokeStyle = INK;
-  g.stroke();
   // felt
   g.fillStyle = FELT;
   g.fillRect(L.tx, L.ty, L.tw, L.th);
@@ -132,44 +125,51 @@ export function drawTable(g: CanvasRenderingContext2D, L: Layout, called: number
   g.arc(px(L, TABLE_W / 2), py(L, TABLE_H * 0.25), 2.5, 0, Math.PI * 2);
   g.fill();
   g.restore();
-  // pocket cavities cut into the cushion: drawn from the exact physics outline, then the holes at their true radius
+  // cushion rubber: straight along each rail, ending in the short angled cuts that lead into the round holes
   const P = (x: number, y: number): [number, number] => [px(L, x), py(L, y)];
+  const h = 11; // rubber thickness (px)
   g.lineJoin = 'round';
-  g.save();
-  roundRect(g, L.fx, L.fy, L.fw, L.fh, 22);
-  g.clip();
-  for (const p of POCKETS) {
+  for (const rb of RUBBER) {
+    const [ta, ea, eb, tb] = rb.chain.map(([x, y]) => P(x, y));
     g.beginPath();
-    p.cavity.forEach(([x, y], k) => {
-      const [sx, sy] = P(x, y);
-      if (k === 0) g.moveTo(sx, sy);
-      else g.lineTo(sx, sy);
-    });
+    g.moveTo(ta[0], ta[1]);
+    g.lineTo(ea[0], ea[1]);
+    g.lineTo(eb[0], eb[1]);
+    g.lineTo(tb[0], tb[1]);
+    g.lineTo(tb[0] + rb.nx * h, tb[1] + rb.ny * h);
+    g.lineTo(ta[0] + rb.nx * h, ta[1] + rb.ny * h);
     g.closePath();
-    g.fillStyle = '#1b2250';
+    g.fillStyle = CUSHION;
     g.fill();
+    g.lineWidth = 2.5;
+    g.strokeStyle = INK;
+    g.stroke();
+    // light highlight along the face so it reads as rubber
+    g.beginPath();
+    g.moveTo(ea[0] + rb.nx * 3.5, ea[1] + rb.ny * 3.5);
+    g.lineTo(eb[0] + rb.nx * 3.5, eb[1] + rb.ny * 3.5);
+    g.strokeStyle = 'rgba(255,255,255,0.28)';
+    g.lineWidth = 1.5;
+    g.stroke();
   }
-  // cushion faces: the rails and jaw facings exactly as the physics sees them
-  g.strokeStyle = INK;
-  g.lineWidth = 2.5;
-  g.lineCap = 'round';
-  g.beginPath();
-  for (const s of CUSHIONS) {
-    const [ax, ay] = P(s.ax, s.ay);
-    const [bx, by] = P(s.bx, s.by);
-    g.moveTo(ax, ay);
-    g.lineTo(bx, by);
-  }
-  g.stroke();
-  g.restore();
+  // round holes: clean dark circles with a soft inner shadow
   POCKETS.forEach((p, i) => {
     const hx = px(L, p.x);
     const hy = py(L, p.y);
     const r = p.r * L.sc;
     g.beginPath();
     g.arc(hx, hy, r, 0, Math.PI * 2);
-    g.fillStyle = '#04061a';
+    g.fillStyle = '#0d1030';
     g.fill();
+    const gr = g.createRadialGradient(hx - p.ax * r * 0.25, hy - p.ay * r * 0.25, r * 0.15, hx, hy, r);
+    gr.addColorStop(0, 'rgba(0,0,0,0.9)');
+    gr.addColorStop(0.7, 'rgba(10,14,40,0.2)');
+    gr.addColorStop(1, 'rgba(60,70,120,0.45)');
+    g.fillStyle = gr;
+    g.fill();
+    g.lineWidth = 2.5;
+    g.strokeStyle = INK;
+    g.stroke();
     if (callMode) {
       const pulse = 0.5 + 0.5 * Math.sin(t * 5 + i);
       g.beginPath();
@@ -277,7 +277,7 @@ export function drawAimGuide(
   g.strokeStyle = 'rgba(31,37,68,0.35)';
   g.lineWidth = 4.5;
   g.stroke();
-  g.strokeStyle = bad ? C.danger : '#fff';
+  g.strokeStyle = '#fff';
   g.lineWidth = 2;
   g.stroke();
   if (bad) {
@@ -291,7 +291,7 @@ export function drawAimGuide(
     g.strokeStyle = INK;
     g.lineWidth = 5.5;
     g.stroke();
-    g.strokeStyle = C.danger;
+    g.strokeStyle = '#fff';
     g.lineWidth = 3;
     g.stroke();
   }
@@ -426,62 +426,97 @@ export function drawTray(g: CanvasRenderingContext2D, L: Layout, own: number[], 
   }
 }
 
-export function drawSlider(g: CanvasRenderingContext2D, L: Layout, power: number, enabled: boolean, active: boolean, t: number) {
-  const s = L.slider;
-  const len = s.y1 - s.y0;
+/** Stick geometry inside the slot: length, rest tip y, and how far it can be pulled down (px). */
+export function stickGeom(L: Layout) {
+  const s = L.slot;
+  const h = s.bottom - s.top;
+  const len = h * 0.64;
+  const rest = s.top + 12;
+  return { len, rest, travel: h - len - 24 };
+}
+
+/** The physical cue in its slot: drag it DOWN to pull back (power). power is 0..1 of the pull travel. */
+export function drawPowerStick(g: CanvasRenderingContext2D, L: Layout, power: number, enabled: boolean, active: boolean, t: number) {
+  const s = L.slot;
+  const { len, rest, travel } = stickGeom(L);
   g.save();
-  g.globalAlpha = enabled ? 1 : 0.35;
-  // track
+  g.globalAlpha = enabled ? 1 : 0.4;
+  // slot
   g.fillStyle = INK;
-  roundRect(g, s.x - s.w / 2, s.y0 - 14 + 3, s.w, len + 70, s.w / 2);
+  roundRect(g, s.x - s.w / 2, s.top + 3, s.w, s.bottom - s.top, s.w / 2);
   g.fill();
-  roundRect(g, s.x - s.w / 2, s.y0 - 14, s.w, len + 70, s.w / 2);
+  roundRect(g, s.x - s.w / 2, s.top, s.w, s.bottom - s.top, s.w / 2);
   g.fillStyle = '#fff';
   g.fill();
   g.lineWidth = 2.5;
   g.strokeStyle = INK;
   g.stroke();
-  // power fill from the top
-  const ky = s.y0 + power * len;
-  if (power > 0.01) {
-    roundRect(g, s.x - 5, s.y0 - 6, 10, ky - s.y0 + 6, 5);
-    const grad = g.createLinearGradient(0, s.y0, 0, s.y1);
+  // power glow behind the stick: from the rest tip down to the pulled tip
+  const tipY = rest + power * travel;
+  if (power > 0.005) {
+    g.save();
+    roundRect(g, s.x - s.w / 2 + 3, s.top + 3, s.w - 6, s.bottom - s.top - 6, s.w / 2 - 3);
+    g.clip();
+    const grad = g.createLinearGradient(0, rest, 0, rest + travel);
     grad.addColorStop(0, C.sun);
     grad.addColorStop(1, C.coral);
     g.fillStyle = grad;
-    g.fill();
+    g.globalAlpha *= 0.55 + 0.25 * power;
+    g.fillRect(s.x - s.w / 2, rest - 6, s.w, tipY - rest + len * 0.5);
+    g.restore();
   }
-  // ticks
-  g.strokeStyle = 'rgba(31,37,68,0.3)';
+  // tick marks every 10% of the pull
+  g.strokeStyle = 'rgba(31,37,68,0.35)';
   g.lineWidth = 1.5;
   for (let i = 0; i <= 10; i++) {
-    const yy = s.y0 + (len * i) / 10;
+    const yy = rest + (travel * i) / 10;
     g.beginPath();
-    g.moveTo(s.x + 7, yy);
-    g.lineTo(s.x + (i % 5 === 0 ? 12 : 10), yy);
+    g.moveTo(s.x + s.w / 2 - 9, yy);
+    g.lineTo(s.x + s.w / 2 - (i % 5 === 0 ? 3 : 5.5), yy);
     g.stroke();
   }
-  // cue handle
+  // the stick: tip up (toward the table), butt down
   const bob = enabled && !active && power === 0 ? Math.sin(t * 4) * 2 : 0;
+  const y0 = tipY + bob;
+  const y1 = y0 + len;
+  const w0 = 3.2;
+  const w1 = 7.2;
+  const quad = (a: number, b: number, fill: string) => {
+    const ya = y0 + (y1 - y0) * a;
+    const yb = y0 + (y1 - y0) * b;
+    const wa = w0 + (w1 - w0) * a;
+    const wb = w0 + (w1 - w0) * b;
+    g.beginPath();
+    g.moveTo(s.x - wa, ya);
+    g.lineTo(s.x + wa, ya);
+    g.lineTo(s.x + wb, yb);
+    g.lineTo(s.x - wb, yb);
+    g.closePath();
+    g.fillStyle = fill;
+    g.fill();
+  };
+  g.lineJoin = 'round';
   g.beginPath();
-  g.arc(s.x, ky + bob, 11, 0, Math.PI * 2);
-  g.fillStyle = C.coral;
-  g.fill();
+  g.moveTo(s.x - w0, y0);
+  g.lineTo(s.x + w0, y0);
+  g.lineTo(s.x + w1, y1);
+  g.lineTo(s.x - w1, y1);
+  g.closePath();
   g.lineWidth = 2.5;
   g.strokeStyle = INK;
   g.stroke();
-  g.fillStyle = '#fff';
-  g.beginPath();
-  g.moveTo(s.x - 4.5, ky + bob - 2);
-  g.lineTo(s.x + 4.5, ky + bob - 2);
-  g.lineTo(s.x, ky + bob + 4);
-  g.closePath();
-  g.fill();
+  quad(0, 1, C.sand);
+  quad(0.62, 1, C.coral);
+  quad(0.6, 0.63, INK);
+  quad(0.72, 0.745, '#fff');
+  quad(0.8, 0.825, '#fff');
+  quad(0, 0.03, C.sky);
+  quad(0.03, 0.06, '#fff');
   g.fillStyle = INK;
   g.font = `700 10px ${theme.font.display}`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText('POWER', s.x, s.y1 + 42);
+  g.fillText('PULL', s.x, s.bottom + 14);
   g.restore();
 }
 

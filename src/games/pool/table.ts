@@ -27,7 +27,7 @@ function place(rng: Rng, placed: { x: number; y: number }[]): { x: number; y: nu
     const x = randRange(rng, EDGE, TABLE_W - EDGE);
     const y = randRange(rng, EDGE, TABLE_H - EDGE);
     if (CUSHIONS.some((s) => segDist(x, y, s.ax, s.ay, s.bx, s.by) < SEG_CLEAR)) continue;
-    if (POCKETS.some((p) => Math.hypot(x - p.mx, y - p.my) < 13)) continue;
+    if (POCKETS.some((p) => Math.hypot(x - p.x, y - p.y) < p.r + 2 * BALL_R + 2)) continue;
     if (placed.some((q) => Math.hypot(x - q.x, y - q.y) < MIN_SEP)) continue;
     return { x, y };
   }

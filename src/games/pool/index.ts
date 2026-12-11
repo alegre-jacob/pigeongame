@@ -16,7 +16,7 @@ import { generateTable } from './table';
 import { callPocket, initTurn, isLegalFirstContact, maxScore, resolveShot, summaryOf, type ShotResult, type TurnState } from './rules';
 import {
   computeLayout, drawAimGuide, drawBackground, drawBall3D, drawBanner, drawCue, drawGroupPill, drawPrompt,
-  drawSlider, drawSpinButton, drawSpinModal, drawTable, drawTray, px, py, spinModalRect, type Layout,
+  drawPowerStick, drawSpinButton, stickGeom, drawSpinModal, drawTable, drawTray, px, py, spinModalRect, type Layout,
 } from './render';
 
 type Phase = 'aim' | 'striking' | 'rolling' | 'banner' | 'done';
@@ -209,8 +209,8 @@ const game: GameModule = {
     };
 
     const inSlider = (x: number, y: number) => {
-      const s = L().slider;
-      return Math.abs(x - s.x) <= 28 && y >= s.y0 - 30 && y <= s.y1 + 50;
+      const s = L().slot;
+      return Math.abs(x - s.x) <= s.w / 2 + 12 && y >= s.top - 10 && y <= s.bottom + 10;
     };
     const inSpinBtn = (x: number, y: number) => {
       const s = L().spin;
@@ -276,8 +276,7 @@ const game: GameModule = {
           mode = 'aim';
           last = { x: p.x, y: p.y, t: p.t };
         } else if (mode === 'power') {
-          const len = L().slider.y1 - L().slider.y0;
-          power = Math.min(1, Math.max(0, (p.y - down.y) / len));
+          power = Math.min(1, Math.max(0, (p.y - down.y) / stickGeom(L()).travel));
           const step = Math.floor(power * 10 + 1e-6);
           if (step !== powerStep) {
             if (step > powerStep) haptic(step >= 10 ? 16 : 4);
@@ -437,7 +436,7 @@ const game: GameModule = {
       const controls = phase === 'aim';
       g.save();
       g.globalAlpha = controls ? 1 : 0.25;
-      drawSlider(g, l, phase === 'striking' ? strikePower * (1 - phaseT / STRIKE_S) : power, controls && !needCall(), mode === 'power', time);
+      drawPowerStick(g, l, phase === 'striking' ? strikePower * (1 - Math.min(1, phaseT / STRIKE_S) ** 2) : power, controls && !needCall(), mode === 'power', time);
       drawSpinButton(g, l, spin, controls);
       g.restore();
       if (controls && needCall()) drawPrompt(g, W / 2 + 40, 8, flash > 0 ? 'Tap a pocket first!' : 'Call your pocket', time);
