@@ -37,7 +37,7 @@ export interface Layout {
 export function computeLayout(W: number, H: number): Layout {
   const topPad = 46;
   const bottomPad = 58;
-  const gut = 56;
+  const gut = 44;
   const rail = 17;
   const sc = Math.min((W - 2 * gut - 2 * rail) / TABLE_W, (H - topPad - bottomPad - 2 * rail) / TABLE_H, 4.2);
   const tw = TABLE_W * sc;
@@ -50,7 +50,8 @@ export function computeLayout(W: number, H: number): Layout {
   const ty = fy + rail;
   return {
     W, H, sc, tx, ty, tw, th, rail, fx, fy, fw, fh,
-    slot: { x: Math.max(25, fx - 31), top: ty + th * 0.03, bottom: ty + th * 0.97, w: 46 },
+    // 2/3 of the old size (playtest: it was too big), centred beside the table
+    slot: { x: Math.max(19, fx - 24), top: ty + th * (0.5 - 0.313), bottom: ty + th * (0.5 + 0.313), w: 31 },
     spin: { x: Math.min(W - 22, fx + fw + 24), y: ty + th * 0.18, r: 19 },
     trayY: fy + fh + 30,
   };
