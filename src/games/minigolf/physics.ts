@@ -33,7 +33,7 @@ const REST_V = 12;
 const MAX_SHOT_TIME = 25;
 
 const FRICTION = {
-  grass: { k: 0.45, c: 32 },
+  grass: { k: 0.495, c: 35.2 }, // +10% (playtest)
   sand: { k: 3.2, c: 140 },
 };
 

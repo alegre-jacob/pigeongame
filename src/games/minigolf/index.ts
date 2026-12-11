@@ -5,7 +5,7 @@ import { haptic, sfx } from '../../core/audio';
 import { theme } from '../../core/theme';
 import { pickHole } from './holes';
 import { INTRO_S, ROLL_Z, SETTLE_DELAY, stepCam, targetCam, type Cam } from './camera';
-import { DT, createWorld, shoot, stepWorld, type World } from './physics';
+import { BALL_R, DT, createWorld, shoot, stepWorld, type World } from './physics';
 import {
   drawBackground,
   drawBanner,
@@ -14,6 +14,8 @@ import {
   drawMapButton,
   mapButtonRect,
   drawPowerBar,
+  initBallDots,
+  rollBall,
   type Fx,
   type Particle,
 } from './render';
@@ -53,7 +55,9 @@ const game: GameModule = {
     let sfxCooldown = 0;
     let hintAlpha = 1;
     let everShot = false;
-    const fx: Fx = { time: 0, pop: [], gearPop: [], gearSpin: [], gearSpinV: [], sink: null, particles: [], aim: null };
+    const fx: Fx = { time: 0, pop: [], gearPop: [], gearSpin: [], gearSpinV: [], sink: null, particles: [], aim: null, ballDots: initBallDots() };
+    let rollX = world.x;
+    let rollY = world.y;
     const drag = { active: false, sx: 0, sy: 0, cx: 0, cy: 0 };
 
     let powerStep = 0;
@@ -236,6 +240,9 @@ const game: GameModule = {
       handleEvents(fx.time);
 
       // anims
+      rollBall(fx.ballDots, world.x - rollX, world.y - rollY, BALL_R);
+      rollX = world.x;
+      rollY = world.y;
       for (let i = 0; i < fx.gearSpinV.length; i++) {
         fx.gearSpin[i] = (fx.gearSpin[i] ?? 0) + fx.gearSpinV[i] * dt;
         fx.gearSpinV[i] *= Math.exp(-2.5 * dt);

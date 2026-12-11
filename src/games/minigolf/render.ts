@@ -1,7 +1,7 @@
 import { roundRect, theme } from '../../core/theme';
 import { holeBounds, type Hole } from './holes';
 import type { Cam } from './camera';
-import { BALL_R, CUP_R, STICK_R, SLIDE_R, gearAngle, type World } from './physics';
+import { BALL_R, CUP_R, STICK_R, SLIDE_R, type World } from './physics';
 
 const C = theme.color;
 
@@ -36,6 +36,32 @@ export interface Fx {
   sink: number | null;
   particles: Particle[];
   aim: Aim | null;
+  /** Unit vectors of the ball's surface markings (z toward viewer); rotated as the ball rolls. */
+  ballDots: [number, number, number][];
+}
+
+/** Six markings at the octahedron vertices, tilted so a couple are visible at rest. */
+export function initBallDots(): [number, number, number][] {
+  const base: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  return base.map((p) => rotateDot(rotateDot(p, [1, 0, 0], 0.6), [0, 1, 0], 0.5));
+}
+/** Rodrigues rotation of p about unit axis u by angle a. */
+export function rotateDot(p: [number, number, number], u: [number, number, number], a: number): [number, number, number] {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const d = u[0] * p[0] + u[1] * p[1] + u[2] * p[2];
+  const cx = u[1] * p[2] - u[2] * p[1];
+  const cy = u[2] * p[0] - u[0] * p[2];
+  const cz = u[0] * p[1] - u[1] * p[0];
+  return [p[0] * c + cx * s + u[0] * d * (1 - c), p[1] * c + cy * s + u[1] * d * (1 - c), p[2] * c + cz * s + u[2] * d * (1 - c)];
+}
+/** Roll the markings for a displacement (dx, dy) in world px: the top of the ball moves with the motion. */
+export function rollBall(dots: [number, number, number][], dx: number, dy: number, r: number) {
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-6) return;
+  const u: [number, number, number] = [-dy / dist, dx / dist, 0];
+  const a = dist / r;
+  for (let i = 0; i < dots.length; i++) dots[i] = rotateDot(dots[i], u, a);
 }
 
 function hex(c: string): [number, number, number] {
@@ -96,7 +122,7 @@ function chevrons(g: CanvasRenderingContext2D, r: { x: number; y: number; w: num
   g.restore();
 }
 
-function drawBall(g: CanvasRenderingContext2D, x: number, y: number, s = 1) {
+function drawBall(g: CanvasRenderingContext2D, x: number, y: number, s = 1, dots: [number, number, number][] = []) {
   const r = BALL_R * s;
   g.fillStyle = 'rgba(31,37,68,0.28)';
   g.beginPath();
@@ -106,13 +132,31 @@ function drawBall(g: CanvasRenderingContext2D, x: number, y: number, s = 1) {
   g.arc(x, y, r, 0, Math.PI * 2);
   g.fillStyle = '#fff';
   g.fill();
+  // rolling markings: dots on the sphere, foreshortened toward the rim
+  g.save();
+  g.beginPath();
+  g.arc(x, y, r - 0.5, 0, Math.PI * 2);
+  g.clip();
+  for (const [px, py, pz] of dots) {
+    if (pz <= 0.05) continue;
+    const ang = Math.atan2(py, px);
+    const dr = r * 0.26;
+    g.beginPath();
+    g.ellipse(x + px * r * 0.92, y + py * r * 0.92, dr * pz + 0.4, dr, ang, 0, Math.PI * 2);
+    g.fillStyle = `rgba(232,72,85,${0.35 + 0.6 * pz})`;
+    g.fill();
+  }
+  // fixed specular gloss (lighting doesn't roll)
+  g.beginPath();
+  g.arc(x - r * 0.32, y - r * 0.34, r * 0.24, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.fill();
+  g.restore();
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
   g.lineWidth = 2;
   g.strokeStyle = C.ink;
   g.stroke();
-  g.beginPath();
-  g.arc(x - r * 0.3, y - r * 0.3, r * 0.28, 0, Math.PI * 2);
-  g.fillStyle = 'rgba(90,169,255,0.55)';
-  g.fill();
 }
 
 function fillSolid(g: CanvasRenderingContext2D, pts: { x: number; y: number }[]) {
@@ -395,9 +439,9 @@ export function drawHole(g: CanvasRenderingContext2D, w: World, cam: Cam, W: num
   if (fx.sink !== null) {
     const t = Math.min(1, fx.sink);
     const e = t * t;
-    if (t < 1) drawBall(g, w.x + (h.cup.x - w.x) * e, w.y + (h.cup.y - w.y) * e, 1 - 0.65 * e);
+    if (t < 1) drawBall(g, w.x + (h.cup.x - w.x) * e, w.y + (h.cup.y - w.y) * e, 1 - 0.65 * e, fx.ballDots);
   } else {
-    drawBall(g, w.x, w.y);
+    drawBall(g, w.x, w.y, 1, fx.ballDots);
   }
 
   for (const p of fx.particles) {
