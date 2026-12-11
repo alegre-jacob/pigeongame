@@ -259,20 +259,52 @@ export interface Affine {
   e: number;
   f: number;
 }
+/** Where the in-flight arrow sits on screen (fixed for the whole flight): centre, slightly low. */
+export const ARROW_SCREEN_Y = 0.56;
+export function arrowAnchor(w: number, h: number): Vec {
+  return { x: w / 2, y: h * ARROW_SCREEN_Y };
+}
 /**
- * Flight-driven camera. `main` (ground, target, flag) scales about the target centre and
- * slides the target toward the screen's upper-middle; `bg` (sky, hills) scales by main^0.15
- * about the horizon centre. p = 0 gives the identity for both.
+ * Chase-camera offset fraction: how far (1 -> 0) the impact point still sits from the arrow
+ * on screen. For a camera trailing the arrow, a point the arrow will hit appears offset by
+ * (1/dc - 1/d), which with s = Dtot/d gives (1 - s/closeS) / (1 - 1/closeS).
  */
-export function cameraTransforms(p: number, distance: number, R: number, cx: number, cy: number, hy: number, w: number, h: number) {
+export function chaseOffset(s: number, closeS: number): number {
+  return closeS <= 1 ? 0 : Math.max(0, Math.min(1, (1 - s / closeS) / (1 - 1 / closeS)));
+}
+/**
+ * Chase camera that follows the arrow. The arrow is drawn at a fixed spot (arrowAnchor) at a
+ * fixed size the whole flight; the world grows around it (perspective, D/(D-travel)) and the
+ * impact point slides into the arrow tip, meeting it exactly at p = 1.
+ * `impact` is the hit point in far-view screen px (defaults to the target centre).
+ * `main` = ground/target/flag; `bg` = sky/hills (scale^0.15 about the horizon). p = 0 is the identity.
+ */
+export function cameraTransforms(
+  p: number,
+  distance: number,
+  R: number,
+  cx: number,
+  cy: number,
+  hy: number,
+  w: number,
+  h: number,
+  impact: Vec = { x: cx, y: cy },
+) {
   const closeS = closeScale(R, w, h);
   const s = dollyScale(p, distance, closeS);
-  const frac = dollyFraction(p, distance, closeS);
-  const px = cx + (w / 2 - cx) * frac;
-  const py = cy + (h * 0.42 - cy) * frac;
-  const main: Affine = { a: s, e: px - s * cx, f: py - s * cy };
+  const k = chaseOffset(s, closeS);
+  const A = arrowAnchor(w, h);
+  const px = A.x + (impact.x - A.x) * k;
+  const py = A.y + (impact.y - A.y) * k;
+  const main: Affine = { a: s, e: px - s * impact.x, f: py - s * impact.y };
   const bs = Math.pow(s, BG_PARALLAX);
-  const bg: Affine = { a: bs, e: (w / 2) * (1 - bs), f: hy * (1 - bs) };
+  // background drifts a little with the camera's sideways/vertical tracking
+  const bgShift = (1 - k) * 0.15;
+  const bg: Affine = {
+    a: bs,
+    e: (w / 2) * (1 - bs) + (A.x - impact.x) * bgShift,
+    f: hy * (1 - bs) + (A.y - impact.y) * bgShift * 0.5,
+  };
   return { main, bg, closeS };
 }
 

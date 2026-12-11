@@ -18,6 +18,8 @@ import {
   reloadSlide,
   aimElapsed,
   cameraTransforms,
+  arrowAnchor,
+  chaseOffset,
   shotStage,
   windTier,
   RING_AT,
@@ -264,6 +266,26 @@ describe('dolly camera', () => {
   it('far view (p=0) is the identity for both layers', () => {
     expect(T(0).main).toEqual({ a: 1, e: 0, f: 0 });
     expect(T(0).bg).toEqual({ a: 1, e: 0, f: 0 });
+  });
+  it('chase cam: impact point slides into the fixed arrow and meets it exactly at p=1', () => {
+    const imp = { x: L.cx + 0.6 * L.R, y: L.cy - 0.3 * L.R };
+    const A = arrowAnchor(w, h);
+    const at = (p: number) => {
+      const m = cameraTransforms(p, D, L.R, L.cx, L.cy, L.hy, w, h, imp).main;
+      return { x: m.a * imp.x + m.e, y: m.a * imp.y + m.f };
+    };
+    expect(at(0).x).toBeCloseTo(imp.x, 6);
+    expect(at(1).x).toBeCloseTo(A.x, 6);
+    expect(at(1).y).toBeCloseTo(A.y, 6);
+    let prev = Infinity;
+    for (let p = 0; p <= 1.0001; p += 0.05) {
+      const q = at(p);
+      const d = Math.hypot(q.x - A.x, q.y - A.y);
+      expect(d).toBeLessThanOrEqual(prev + 1e-9);
+      prev = d;
+    }
+    expect(chaseOffset(1, 10)).toBe(1);
+    expect(chaseOffset(10, 10)).toBe(0);
   });
   it('arrives at the close-up exactly at impact (p=1): face ~85-90% of the width, centred', () => {
     for (const d of [30, 50, 70]) {

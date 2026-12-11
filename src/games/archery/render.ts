@@ -2,7 +2,7 @@
 import { roundRect, theme } from '../../core/theme';
 import { mulberry32 } from '../../core/seed';
 import type { EndConfig, Vec, Wind } from './sim';
-import { AIM_SECS, cameraTransforms, dollyFraction, closeScale, reticleSpan, ringRadius, windGlyph, windTier } from './sim';
+import { AIM_SECS, arrowAnchor, cameraTransforms, dollyFraction, closeScale, reticleSpan, ringRadius, windGlyph, windTier } from './sim';
 
 const C = theme.color;
 const FONT = theme.font.display;
@@ -56,6 +56,8 @@ export interface View {
   particles: Particle[];
   /** Camera dolly progress: 0 far view, rises with the arrow's flight, 1 at the close-up (held after impact). */
   camP: number;
+  /** Hit point (tu) the chase camera tracks during flight + hold. */
+  camImpact: Vec;
   /** Reload bow flourish slide 0 (hidden) .. 1 (in). */
   bowSlide: number;
   /** 1 -> 0 over ~0.12s right after the hard cut back to the far view. */
@@ -591,15 +593,17 @@ function drawMeter(g: G, v: View) {
  * centre line below the target, drifting up to the impact point and shrinking slightly.
  */
 function drawFlight(g: G, v: View, L: Layout, cam: { a: number; e: number; f: number }) {
-  const f = v.flight!;
-  const I = { x: cam.e + cam.a * (L.cx + f.impact.x * L.R), y: cam.f + cam.a * (L.cy - f.impact.y * L.R) };
-  const S = { x: v.w / 2, y: v.h * 0.8 };
-  const e = Math.pow(Math.max(0, Math.min(1, f.p)), 1.6);
-  const x = S.x + (I.x - S.x) * e;
-  const y = S.y + (I.y - S.y) * e;
-  const sc = 1 - 0.45 * f.p;
+  // chase cam: the arrow is pinned on screen at a constant size; the world moves around it
+  void L;
+  void cam;
+  const A = arrowAnchor(v.w, v.h);
+  const settle = 1 - v.flight!.p; // tiny in-flight wobble that settles so the tip lands exactly on the hit
+  const sc = 0.62;
   const arm = 15 * sc;
   const shaft = 44 * sc;
+  const x = A.x + Math.sin(v.t * 42) * 1.2 * settle;
+  // the tip sits on the anchor (where the hit point converges); the nock end is nearer the viewer, below
+  const y = A.y + shaft + 1.5 * Math.sin(v.t * 30) * settle;
   // shaft goes away from the viewer (up the screen)
   g.lineCap = 'round';
   g.beginPath();
@@ -690,7 +694,10 @@ function drawBanner(g: G, v: View) {
 
 export function render(g: G, v: View) {
   const L = layout(v.w, v.h, v.end.distance);
-  const cams = cameraTransforms(v.camP, v.end.distance, L.R, L.cx, L.cy, L.hy, v.w, v.h);
+  const cams = cameraTransforms(v.camP, v.end.distance, L.R, L.cx, L.cy, L.hy, v.w, v.h, {
+    x: L.cx + v.camImpact.x * L.R,
+    y: L.cy - v.camImpact.y * L.R,
+  });
   const cam = cams.main;
   g.clearRect(0, 0, v.w, v.h);
 

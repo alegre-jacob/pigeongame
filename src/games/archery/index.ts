@@ -265,6 +265,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       h,
       t: time,
       particles,
+      camImpact: phase === 'flying' || phase === 'landed' ? impact : { x: 0, y: 0 },
       camP: phase === 'flying' ? Math.min(1, phaseT / flightDur) : phase === 'landed' ? 1 : 0,
       bowSlide,
       cutFlash: Math.max(0, 1 - cutT / CUT_FLASH_SECS),
