@@ -158,7 +158,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     const lastIdx = scene.path[scene.path.length - 1];
     if (len >= MIN_LEN && board!.words.has(word)) {
       if (found.has(word)) {
-        scene.shake = 0.25;
+        scene.shake = 0.18;
         scene.flash = 'Already found';
         scene.flashAge = 0;
         haptic([8, 40, 8]);
@@ -178,7 +178,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         hud(true);
       }
     } else if (len >= MIN_LEN) {
-      scene.shake = 0.25;
+      scene.shake = 0.18;
       scene.flash = '';
       sfx.bad();
       haptic([12, 45, 12]);
@@ -238,7 +238,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       const next = typed + k.toLowerCase();
       const p = resolvePath(scene.letters, next, scene.path);
       if (!p) {
-        scene.shake = 0.25;
+        scene.shake = 0.18;
         scene.badFlash = 0.25;
         sfx.bad();
         return;

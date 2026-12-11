@@ -82,7 +82,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
 
   const sy = theme.shadowY;
   const sel = new Set(s.path);
-  const shakeX = s.shake > 0 ? Math.sin(s.shake * 70) * 6 * Math.min(1, s.shake / 0.2) : 0;
+  const shakeX = s.shake > 0 ? Math.sin(s.shake * 60) * 2.5 * Math.min(1, s.shake / 0.15) : 0;
 
   // word bubble
   const b = L.bubble;
@@ -121,7 +121,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
   const fontPx = L.tile * 0.5;
   for (let i = 0; i < 16; i++) {
     const p = tileCenter(L, i);
-    const x = p.x - L.tile / 2 + (sel.has(i) ? 0 : 0) + (s.shake > 0 ? shakeX : 0);
+    const x = p.x - L.tile / 2;
     const pressed = sel.has(i);
     const dy = pressed ? sy - 1 : 0;
     const y = p.y - L.tile / 2 + dy;
@@ -139,7 +139,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
   // connecting line
   if (s.path.length > 1) {
     ctx.save();
-    ctx.translate(s.shake > 0 ? shakeX : 0, sy - 1);
+    ctx.translate(0, sy - 1);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = L.tile * 0.26;
@@ -162,7 +162,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
     const pressed = sel.has(i);
     const dy = pressed ? sy - 1 : 0;
     ctx.fillStyle = pressed && s.state === 'new' ? '#fff' : C.ink;
-    ctx.fillText(s.letters[i].toUpperCase(), p.x + (s.shake > 0 ? shakeX : 0), p.y + dy + 2);
+    ctx.fillText(s.letters[i].toUpperCase(), p.x, p.y + dy + 2);
   }
 
   if (s.hint && !s.ended) {
