@@ -104,7 +104,7 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
       <div className="home-cta">
         {again ? (
           <>
-            <Button size="lg" block variant="grape" icon={<Icon name="replay" />} onClick={onPlayAgain}>
+            <Button size="lg" block variant="grape" sound="coo" icon={<Icon name="replay" />} onClick={onPlayAgain}>
               Play again
             </Button>
             <Button variant="ghost" size="sm" onClick={onSeeResults}>
@@ -112,7 +112,7 @@ export function Home({ day, label, lineup, run, streak, infinite, onPlay, onPlay
             </Button>
           </>
         ) : (
-          <Button size="lg" block variant={complete ? 'teal' : 'coral'} icon={<Icon name={complete ? 'chart' : 'play'} />} onClick={onPlay}>
+          <Button size="lg" block variant={complete ? 'teal' : 'coral'} sound={complete ? 'click' : 'coo'} icon={<Icon name={complete ? 'chart' : 'play'} />} onClick={onPlay}>
             {cta}
           </Button>
         )}

@@ -45,6 +45,46 @@ function tone(freq: number, dur: number, type: OscillatorType = 'sine', gain = 0
 }
 
 /**
+ * One throaty pigeon "coo" syllable: a lowpassed triangle gliding f0 -> f1, with a fast
+ * amplitude flutter (the burble in a real coo) and a soft attack/release.
+ */
+function cooNote(a: AudioContext, at: number, f0: number, f1: number, dur: number, gain: number) {
+  const o = a.createOscillator();
+  const lp = a.createBiquadFilter();
+  const g = a.createGain();
+  const trem = a.createOscillator();
+  const tremDepth = a.createGain();
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(f0, at);
+  o.frequency.exponentialRampToValueAtTime(f1, at + dur);
+  lp.type = 'lowpass';
+  lp.frequency.value = 900;
+  lp.Q.value = 4;
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(gain, at + 0.045);
+  g.gain.setValueAtTime(gain, at + dur * 0.6);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  trem.frequency.value = 26;
+  tremDepth.gain.value = gain * 0.45;
+  trem.connect(tremDepth).connect(g.gain);
+  o.connect(lp).connect(g).connect(a.destination);
+  o.start(at);
+  trem.start(at);
+  o.stop(at + dur + 0.02);
+  trem.stop(at + dur + 0.02);
+}
+
+/** "hoo-ROO-oo": the Daily Pigeon coo, played when you hit Play. */
+function coo() {
+  const a = ctx();
+  if (!a) return;
+  const t = a.currentTime + 0.01;
+  cooNote(a, t, 360, 330, 0.16, 0.16);
+  cooNote(a, t + 0.17, 470, 380, 0.3, 0.22);
+  cooNote(a, t + 0.5, 380, 300, 0.24, 0.15);
+}
+
+/**
  * iOS Safari has no navigator.vibrate, but since iOS 18 toggling an
  * `<input type="checkbox" switch>` plays the system haptic tick. We keep one hidden
  * switch around and click its label. (It only fires inside a user gesture on iOS.)
@@ -103,6 +143,8 @@ export const sfx = {
   bad: () => tone(200, 0.15, 'sawtooth', 0.06, 120),
   hit: () => tone(140, 0.08, 'square', 0.12, 60),
   whoosh: () => tone(300, 0.25, 'sine', 0.08, 900),
+  /** The pigeon coo for Play buttons. */
+  coo,
   /** UI: soft "pop" for buttons, cards and toggles. */
   click: () => {
     tone(620, 0.05, 'sine', 0.09, 900);
