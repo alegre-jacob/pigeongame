@@ -346,9 +346,8 @@ const game: GameModule = {
       for (const k of Object.keys(trayPop)) trayPop[+k] = Math.max(0, trayPop[+k] - dt * 3);
 
       if (phase === 'rolling') {
-        // fast-forward the slow tail of a shot (rolling out) so waiting stays short
-        const ff = world.maxSpeed > 220 ? 1 : world.maxSpeed > 60 ? 1 + (220 - world.maxSpeed) / 80 : 3;
-        acc += dt * Math.min(3, ff);
+        // real time, always: no fast-forward (it made balls look like they gained speed)
+        acc += dt;
         let n = 0;
         while (acc >= DT && n < 200) {
           stepWorld(world);

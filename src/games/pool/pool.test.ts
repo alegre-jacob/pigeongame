@@ -175,7 +175,7 @@ describe('physics', () => {
     expect(speedOf(c)).toBeGreaterThan(0.6 * 300);
     expect(speedOf(c)).toBeLessThan(0.8 * 300);
   });
-  it('rolling resistance is small and the deceleration is constant', () => {
+  it('rolling deceleration is constant (shots die out in a few seconds)', () => {
     const w = one(50, 195);
     shoot(w, -Math.PI / 2, pw(60), { x: 0, y: 2 / 3 });
     const c = w.balls[0];
@@ -184,12 +184,12 @@ describe('physics', () => {
       return speedOf(c);
     };
     const v1 = at(0.2);
-    const v2 = at(1.2);
-    const v3 = at(2.2);
+    const v2 = at(0.5);
+    const v3 = at(0.8);
     const a1 = v1 - v2;
     const a2 = v2 - v3;
     expect(c.y).toBeGreaterThan(5); // still on the table, no rail hit confounding it
-    expect(a1).toBeGreaterThan(8);
+    expect(a1).toBeGreaterThan(12); // ~51 u/s^2 over 0.3s
     expect(a1).toBeLessThan(18);
     expect(Math.abs(a1 - a2) / a1).toBeLessThan(0.08);
   });
@@ -213,7 +213,7 @@ describe('physics', () => {
     shoot(w, -Math.PI / 2 + 0.01, pw(300), { x: 0, y: 2 / 3 });
     const v0 = speedOf(w.balls[0]);
     for (let i = 0; i < 480; i++) stepWorld(w);
-    expect(speedOf(w.balls[0])).toBeGreaterThan(0.85 * v0);
+    expect(speedOf(w.balls[0])).toBeGreaterThan(0.75 * v0);
   });
   it('head-on collision transfers momentum to the object ball', () => {
     const w = one(50, 150, [{ id: 2, x: 50, y: 100 }]);

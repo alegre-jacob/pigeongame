@@ -15,7 +15,8 @@ const VMIN = 40;
 /** gravity in units/s^2 (9.81 m/s^2 / 9.5 mm). */
 const G = 1033;
 const MU_SLIDE = 0.2;
-const MU_ROLL = 0.012;
+/** Rolling resistance: tuned so shots die out in a few seconds like a mobile pool game. */
+const MU_ROLL = 0.05;
 /** Rolling deceleration (units/s^2), constant. */
 export const ROLL_DECEL = MU_ROLL * G;
 const E_BALL = 0.98;
