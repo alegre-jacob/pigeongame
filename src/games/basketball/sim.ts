@@ -11,14 +11,14 @@ export const GRAVITY = 22;
 export const BALL_R = 0.15;
 export const RIM_R = 0.38;
 export const HOOP_Y = 3.8;
-export const HOOP_Z = 9;
+export const HOOP_Z = 6;
 /** The ball starts on the floor at the very bottom of the screen. */
 export const BALL_Y0 = BALL_R;
 export const BOARD_GAP = 0.15; // rim edge to board face
 export const BOARD_W = 1.8;
 export const BOARD_BOTTOM = -0.3; // relative to rim height
 export const BOARD_TOP = 0.85;
-export const WALL_Z = 10.4;
+export const WALL_Z = 7.4;
 export const SIDE_X = 3.2;
 /** Thin pole under the backboard (vertical cylinder). */
 export const POLE_R = 0.07;
@@ -40,12 +40,12 @@ export const SPAWN_MIN_GAP = 0.35;
 export const DEPTH_K = 3;
 
 // ---- flick -> shot ----
-export const LAUNCH_ANGLE = (68 * Math.PI) / 180;
+export const LAUNCH_ANGLE = (66 * Math.PI) / 180; // apex stays on screen (see render F0/CY0)
 /** Nominal flick speed (screen heights per second) used by aimFlick; actual flick speed does not affect the shot. */
 export const PERFECT_SPEED = 2.0;
 /** Slowest flick (screen heights/s) that counts as a shot. */
 export const MIN_FLICK = 0.45;
-export const YAW_GAIN = 0.35;
+export const YAW_GAIN = 0.525;
 export const MAX_FLICK_ANGLE = 0.9;
 
 export interface Vec3 {

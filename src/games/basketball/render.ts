@@ -16,8 +16,8 @@ const PANEL = '#262C55';
 
 // ---- camera: fixed, low and wide, looking at a small far hoop ----
 const CAM = { y: 1.23, z: -2.6 };
-const F0 = 624; // focal length at the 360x640 design size
-const CY0 = 331; // screen y of the horizon at design size
+const F0 = 560; // focal length at the 360x640 design size
+const CY0 = 357; // screen y of the horizon at design size
 
 export interface Cam {
   s: number;
