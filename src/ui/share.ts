@@ -1,40 +1,44 @@
 /** Share text for the daily result + native share / clipboard fallback. */
-import { overallPercentile } from '../core/rank';
-import { beatPct } from './ranks';
+import { rankTitle } from './ranks';
 
 export interface ShareRow {
   emoji: string;
   name: string;
-  percentile: number;
+  /** Formatted raw score, e.g. "11,300", "26 / 30", "4 strokes"; null if not played. */
+  score: string | null;
 }
 
 export interface ShareInput {
   dayNum: number;
   /** Overrides "#N", e.g. "#10 · replay 2". */
   label?: string;
+  /** Pigeon Score, 0–100. */
   overall: number;
   streak: number;
   rows: ShareRow[];
   url: string;
 }
 
-const BAR_LEN = 10;
-
-/** 10-square emoji bar; colour reflects how well you did. */
-export function emojiBar(percentile: number): string {
-  const filled = Math.max(0, Math.min(BAR_LEN, Math.round(percentile / 10)));
-  const sq = percentile >= 67 ? '🟩' : percentile >= 34 ? '🟨' : '🟧';
-  return sq.repeat(filled) + '⬜'.repeat(BAR_LEN - filled);
-}
-
+/**
+ * Clean, chat-friendly share card: title, Pigeon Score (+ rank title, streak), then each
+ * game's actual score. No percentages and no emoji bars.
+ *
+ *   Daily Pigeon #12 🐦
+ *   Pigeon Score 86 · Rooftop Regular
+ *   🔥 4-day streak
+ *
+ *   🔤 Word Hunt: 11,300
+ *   ⛳ Mini Golf: 4 strokes
+ *   🏹 Archery: 26 / 30
+ *
+ *   https://…
+ */
 export function buildShareText({ dayNum, label, overall, streak, rows, url }: ShareInput): string {
-  const width = Math.max(0, ...rows.map((r) => r.name.length));
-  const lines = [
-    `🐦 Daily Pigeon ${label ?? `#${dayNum}`} · Better than ${beatPct(overallPercentile(overall))}% of players`,
-    ...rows.map((r) => `${r.emoji} ${r.name.padEnd(width)} ${emojiBar(r.percentile)} ${beatPct(r.percentile)}%`),
-    `Pigeon Score ${Math.round(overall)}${streak > 0 ? ` · 🔥${streak}` : ''}`,
-  ];
-  if (url) lines.push(url);
+  const score = Math.round(overall);
+  const lines = [`Daily Pigeon ${label ?? `#${dayNum}`} 🐦`, `Pigeon Score ${score} · ${rankTitle(overall).title}`];
+  if (streak > 1) lines.push(`🔥 ${streak}-day streak`);
+  lines.push('', ...rows.map((r) => `${r.emoji} ${r.name}: ${r.score ?? '—'}`));
+  if (url) lines.push('', url);
   return lines.join('\n');
 }
 

@@ -222,7 +222,10 @@ function Game({ initial }: { initial: RunState }) {
       label: puzzleLabel(dayNumber(r.day), r.replay),
       overall: overallScore(r.results.map((x) => x?.ranking?.percentile ?? 0)),
       streak: liveStreak(streak, todayKey()),
-      rows: lineup.map((g, i) => ({ emoji: g.emoji, name: g.name, percentile: r.results[i]?.ranking?.percentile ?? 0 })),
+      rows: lineup.map((g, i) => {
+        const rec = r.results[i];
+        return { emoji: g.emoji, name: g.name, score: rec ? g.formatScore(rec.raw) : null };
+      }),
       url: siteUrl(),
     });
     const outcome = await shareText(text);
