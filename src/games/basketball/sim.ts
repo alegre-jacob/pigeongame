@@ -7,39 +7,45 @@
 import { mulberry32 } from '../../core/seed';
 
 // ---- world ----
-export const GRAVITY = 14;
+export const GRAVITY = 22;
 export const BALL_R = 0.15;
 export const RIM_R = 0.38;
-export const HOOP_Y = 3.0;
-export const HOOP_Z = 4.5;
-export const BALL_Y0 = 1.0;
-export const BOARD_GAP = 0.18; // rim edge to board face
-export const BOARD_W = 2.0;
-export const BOARD_BOTTOM = -0.35; // relative to rim height
-export const BOARD_TOP = 0.95;
-export const WALL_Z = 14;
+export const HOOP_Y = 3.8;
+export const HOOP_Z = 9;
+/** The ball starts on the floor at the very bottom of the screen. */
+export const BALL_Y0 = BALL_R;
+export const BOARD_GAP = 0.15; // rim edge to board face
+export const BOARD_W = 1.8;
+export const BOARD_BOTTOM = -0.3; // relative to rim height
+export const BOARD_TOP = 0.85;
+export const WALL_Z = 10.4;
+export const SIDE_X = 3.2;
+/** Thin pole under the backboard (vertical cylinder). */
+export const POLE_R = 0.07;
+export const POLE_Z = HOOP_Z + RIM_R + BOARD_GAP + 0.1;
+export const POLE_TOP = HOOP_Y - 0.35;
 export const REST_RIM = 0.55;
 export const REST_BOARD = 0.62;
-export const REST_FLOOR = 0.5;
+export const REST_FLOOR = 0.62;
 export const NET_DEPTH = 0.55;
 
 // ---- rules ----
 export const TIME_LIMIT = 45;
 export const TIMEUP_SECS = 1.5;
 /** Ball spawn range: only lateral x varies (+-SPAWN_X metres); depth is always the same (z = 0). */
-export const SPAWN_X = 0.9;
+export const SPAWN_X = 0.52;
 /** Min distance between consecutive spawns. */
-export const SPAWN_MIN_GAP = 0.6;
+export const SPAWN_MIN_GAP = 0.35;
 /** Depth error (m) added per radian of swipe-angle error from the ideal line; sign is per-spawn. */
-export const DEPTH_K = 1.5;
+export const DEPTH_K = 3;
 
 // ---- flick -> shot ----
-export const LAUNCH_ANGLE = (58 * Math.PI) / 180;
+export const LAUNCH_ANGLE = (68 * Math.PI) / 180;
 /** Nominal flick speed (screen heights per second) used by aimFlick; actual flick speed does not affect the shot. */
 export const PERFECT_SPEED = 2.0;
 /** Slowest flick (screen heights/s) that counts as a shot. */
 export const MIN_FLICK = 0.45;
-export const YAW_GAIN = 0.8;
+export const YAW_GAIN = 0.35;
 export const MAX_FLICK_ANGLE = 0.9;
 
 export interface Vec3 {
@@ -172,16 +178,38 @@ export function collideBoard(b: Ball, hoop: Vec3, r = BALL_R, e = REST_BOARD): b
   return true;
 }
 
+/** Vertical cylinder (the pole). Inelastic: never adds energy. */
+export function collidePole(b: Ball, px = HOOP.x, pz = POLE_Z, R = POLE_R, top = POLE_TOP, r = BALL_R, e = 0.5): boolean {
+  if (b.y > top + r || b.y < 0) return false;
+  let nx = b.x - px;
+  let nz = b.z - pz;
+  const d = Math.hypot(nx, nz);
+  if (d >= R + r || d < 1e-9) return false;
+  nx /= d;
+  nz /= d;
+  const push = R + r - d;
+  b.x += nx * push;
+  b.z += nz * push;
+  const vn = b.vx * nx + b.vz * nz;
+  if (vn >= 0) return true;
+  b.vx -= (1 + e) * vn * nx;
+  b.vz -= (1 + e) * vn * nz;
+  return true;
+}
+
 // ---- game ----
 export type Phase = 'play' | 'timeup' | 'done';
 export type GameEvent = 'shoot' | 'rim' | 'board' | 'make' | 'swish' | 'floor' | 'miss' | 'ball' | 'timeup' | 'done';
 
 const SUB = 1 / 240;
 /** Fixed delay between releasing a shot and the next ball appearing, whatever the last ball is doing. */
-export const SPAWN_DELAY = 0.55;
+export const SPAWN_DELAY = 0.5;
 /** How long a finished ball lingers (bouncing / fading) before it is removed. */
-export const LINGER_SECS = 0.8;
+export const LINGER_SECS = 2.5;
 export const REST_BALL = 0.8;
+export const MAX_BALLS = 12;
+/** Fade-out time at the end of a ball's linger. */
+export const FADE_SECS = 0.5;
 
 /** Sphere-sphere elastic collision, equal masses. Never adds energy. Returns true on contact. */
 export function collideBalls(a: Ball, b: Ball, r = BALL_R, e = REST_BALL): boolean {
@@ -218,6 +246,26 @@ export function collideBalls(a: Ball, b: Ball, r = BALL_R, e = REST_BALL): boole
   return true;
 }
 
+export const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+/** Slightly tilted starting orientation so seams are not axis-aligned. */
+export function startRot(seedish: number): number[] {
+  const a = 0.5 + seedish;
+  const c = Math.cos(a), s = Math.sin(a), c2 = Math.cos(0.35), s2 = Math.sin(0.35);
+  // Rz(a) * Rx(0.35)
+  return [c, -s * c2, s * s2, s, c * c2, -c * s2, 0, s2, c2];
+}
+/** R <- Rot(axis w, |w| dt) * R (Rodrigues). */
+export function spinStep(R: number[], w: [number, number, number], dt: number) {
+  const m = Math.hypot(w[0], w[1], w[2]);
+  if (m < 1e-6) return;
+  const th = m * dt;
+  const x = w[0] / m, y = w[1] / m, z = w[2] / m;
+  const c = Math.cos(th), s = Math.sin(th), t = 1 - c;
+  const A = [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c];
+  const o = R.slice();
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) R[i * 3 + j] = A[i * 3] * o[j] + A[i * 3 + 1] * o[3 + j] + A[i * 3 + 2] * o[6 + j];
+}
+
 /** A shot ball. Each one resolves (make / miss) independently. */
 export interface FlightBall extends Ball {
   touched: boolean;
@@ -228,6 +276,9 @@ export interface FlightBall extends Ball {
   /** Seconds since it resolved (drives fade-out and removal). */
   deadT: number;
   restT: number;
+  /** Angular velocity (rad/s, world axes) and orientation (row-major 3x3) for the seams. */
+  w: [number, number, number];
+  rot: number[];
 }
 
 export class Game {
@@ -291,9 +342,15 @@ export class Game {
     this.balls.push({
       x: this.startX, y: BALL_Y0, z: this.startZ, ...l,
       touched: false, made: false, swish: false, resolved: false, age: 0, deadT: 0, restT: 0,
+      w: [-9, this.startS * 2.5, this.startX * 4], rot: startRot(this.startX),
     });
     this.ready = null;
     this.spawnIn = SPAWN_DELAY;
+    // cap: the oldest finished ball goes first
+    while (this.balls.length > MAX_BALLS) {
+      const i = this.balls.findIndex((b) => b.resolved);
+      this.balls.splice(i < 0 ? 0 : i, 1);
+    }
     return true;
   }
 
@@ -319,6 +376,15 @@ export class Game {
     }
 
     this.integrate(dt, ev);
+    for (const b of this.balls) {
+      if (b.y <= BALL_R + 0.02) {
+        const k = Math.min(1, dt * 10);
+        b.w[0] += (b.vz / BALL_R - b.w[0]) * k;
+        b.w[2] += (-b.vx / BALL_R - b.w[2]) * k;
+        b.w[1] *= 1 - k * 0.5;
+      }
+      spinStep(b.rot, b.w, dt);
+    }
     this.balls = this.balls.filter((b) => !b.resolved || b.deadT < LINGER_SECS);
 
     if (this.phase === 'play' && this.timeLeft <= 0 && this.live === 0) {
@@ -372,6 +438,7 @@ export class Game {
       if (live) f.touched = true;
       ev.push('board');
     }
+    collidePole(b);
     // score: centre crosses the rim plane downward inside the ring
     if (live && !f.made && b.vy < 0 && py > this.hoop.y && b.y <= this.hoop.y) {
       if (Math.hypot(b.x - this.hoop.x, b.z - this.hoop.z) < RIM_R) this.score(f, ev);
@@ -400,19 +467,30 @@ export class Game {
     } else f.restT = 0;
     if (b.z > WALL_Z - BALL_R && b.vz > 0) {
       b.z = WALL_Z - BALL_R;
-      b.vz *= -0.4;
+      b.vz *= -0.5;
     }
-    if (b.y < BALL_R && b.vy < 0) {
+    if (Math.abs(b.x) > SIDE_X - BALL_R && b.x * b.vx > 0) {
+      b.x = Math.sign(b.x) * (SIDE_X - BALL_R);
+      b.vx *= -0.5;
+    }
+    if (b.y <= BALL_R) {
       b.y = BALL_R;
-      if (b.vy < -1.5) ev.push('floor');
-      b.vy = -b.vy * REST_FLOOR;
-      b.vx *= 0.85;
-      b.vz *= 0.85;
-      if (live) this.resolve(f, ev);
+      if (b.vy < 0) {
+        if (b.vy < -1.5) ev.push('floor');
+        b.vy = b.vy > -1.6 ? 0 : -b.vy * REST_FLOOR;
+        b.vx *= 0.92;
+        b.vz *= 0.92;
+        if (live) this.resolve(f, ev);
+      }
+      if (b.vy === 0) {
+        const roll = Math.exp(-1.6 * h);
+        b.vx *= roll;
+        b.vz *= roll;
+      }
     }
     if (live && !f.resolved) {
       if (f.made ? b.y < this.hoop.y - NET_DEPTH - 0.15 : b.vy < 0 && b.y < this.hoop.y - 0.7) this.resolve(f, ev);
-      else if (f.age > 4) this.resolve(f, ev);
+      else if (f.age > 5) this.resolve(f, ev);
     }
   }
 

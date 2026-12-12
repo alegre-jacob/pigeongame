@@ -64,7 +64,7 @@ export const GAMES: GameMeta[] = [
     higherIsBetter: true,
     emoji: '🏀',
     howTo: 'The ball starts somewhere new every shot. Swipe straight at the hoop; only direction matters. 45 seconds.',
-    prior: { mean: 24, sd: 9 },
+    prior: { mean: 18, sd: 8 },
     formatScore: (n) => `${fmt(n)} baskets`,
     load: () => import('./basketball').then((m) => m.default),
   },

@@ -61,7 +61,7 @@ export const GAME_INFO: Record<string, GameInfo> = {
     steps: [
       'Press the ball and swipe up toward the hoop.',
       'Power is always the same: only the direction of your swipe counts.',
-      'The ball starts somewhere new every shot, so re-aim each time. Near misses rattle off the rim.',
+      'The ball starts somewhere new every shot, so re-aim each time. A new ball comes every half second.',
     ],
     scoring: 'Most baskets in 45s',
     scoringIcon: 'clock',

@@ -1,6 +1,6 @@
 /** Canvas drawing for Basketball. Pure view code: everything arrives via a View. */
 import { roundRect, theme } from '../../core/theme';
-import { BALL_R, BALL_Y0, LINGER_SECS, BOARD_BOTTOM, BOARD_TOP, BOARD_W, NET_DEPTH, RIM_R, WALL_Z, boardZ } from './sim';
+import { BALL_R, BALL_Y0, BOARD_BOTTOM, BOARD_TOP, BOARD_W, FADE_SECS, HOOP_Y, HOOP_Z, LINGER_SECS, NET_DEPTH, POLE_R, POLE_TOP, POLE_Z, RIM_R, WALL_Z, startRot, boardZ } from './sim';
 import type { Ball, Game, Vec3 } from './sim';
 
 const C = theme.color;
@@ -8,15 +8,16 @@ const FONT = theme.font.display;
 const INK = C.ink;
 const TAU = Math.PI * 2;
 const ORANGE = '#FF8A3D';
-const WALL = '#7FC4F5';
-const WALL_DARK = '#63AEE6';
-const FLOOR = '#F3D9A4';
-const FLOOR_LINE = '#E3C386';
+const WALL_BASE = '#6CB0E6';
+const BRICKS = ['#8CC8F7', '#82C0F2', '#94CEFA'];
+const FLOOR = '#F6DDA8';
+const FLOOR_LINE = '#E8C98C';
+const PANEL = '#262C55';
 
-// ---- camera ----
-const CAM = { y: 1.9, z: -2.5 };
-const F0 = 609; // focal length at the 360x640 design size
-const CY0 = 306; // screen y of the camera axis at design size
+// ---- camera: fixed, low and wide, looking at a small far hoop ----
+const CAM = { y: 1.23, z: -2.6 };
+const F0 = 624; // focal length at the 360x640 design size
+const CY0 = 331; // screen y of the horizon at design size
 
 export interface Cam {
   s: number;
@@ -28,7 +29,6 @@ export interface Cam {
   ph: number;
   w: number;
   h: number;
-  /** World x the camera is centred on (follows the ball's spawn). */
   camX: number;
 }
 export function makeCam(w: number, h: number, camX = 0): Cam {
@@ -51,64 +51,13 @@ export const ballScreen = (c: Cam, x: number, y: number, z: number) => {
   return { x: p.x, y: p.y, r: BALL_R * p.k };
 };
 
-// ---- effects ----
-interface Pop {
-  text: string;
-  x: number;
-  y: number;
-  age: number;
-  color: string;
-  size: number;
-}
-interface Conf {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  age: number;
-  color: string;
-  rot: number;
-}
+// ---- view state ----
 export interface FX {
-  pops: Pop[];
-  conf: Conf[];
-  spin: number;
-  seed: number;
+  bgKey: string;
+  bg: HTMLCanvasElement | null;
 }
-export const createFX = (): FX => ({ pops: [], conf: [], spin: 0, seed: 1 });
-const rnd = (fx: FX) => {
-  fx.seed = (Math.imul(fx.seed, 1664525) + 1013904223) >>> 0;
-  return fx.seed / 4294967296;
-};
+export const createFX = (): FX => ({ bgKey: '', bg: null });
 
-export function updateFX(fx: FX, dt: number) {
-  for (const p of fx.pops) p.age += dt;
-  fx.pops = fx.pops.filter((p) => p.age < 1.1);
-  for (const c of fx.conf) {
-    c.age += dt;
-    c.x += c.vx * dt;
-    c.y += c.vy * dt;
-    c.vy += 900 * dt;
-    c.rot += dt * 9;
-  }
-  fx.conf = fx.conf.filter((c) => c.age < 1);
-}
-
-export function spawnMake(fx: FX, cam: Cam, hoop: Vec3, swish: boolean) {
-  const p = project(cam, hoop.x, hoop.y, hoop.z);
-  const s = cam.s;
-  fx.pops.push({ text: swish ? 'Swish!' : 'Nice!', x: p.x, y: p.y - 56 * s, age: 0, color: swish ? C.sun : C.teal, size: swish ? 34 * s : 28 * s });
-  fx.pops.push({ text: '+1', x: p.x + 70 * s, y: p.y - 10 * s, age: 0.05, color: '#fff', size: 22 * s });
-  const cols = [C.coral, C.sun, C.teal, C.sky, C.grape];
-  const n = swish ? 22 : 12;
-  for (let i = 0; i < n; i++) {
-    const a = -Math.PI / 2 + (rnd(fx) - 0.5) * 2.4;
-    const v = (160 + rnd(fx) * 260) * s;
-    fx.conf.push({ x: p.x, y: p.y - 10 * s, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, color: cols[i % cols.length], rot: rnd(fx) * TAU });
-  }
-}
-
-// ---- view ----
 export interface View {
   game: Game;
   fx: FX;
@@ -135,82 +84,155 @@ function quad(ctx: CanvasRenderingContext2D, pts: P2[]) {
   ctx.closePath();
 }
 
-/** Hoop pose with a quick vertical rattle after rim contact. */
-function shaken(game: Game): Vec3 {
-  const a = game.rimShake * 0.035 * Math.sin(game.rimT * 55);
-  return { x: game.hoop.x, y: game.hoop.y + a, z: game.hoop.z };
+function groundPoly(ctx: CanvasRenderingContext2D, cam: Cam, pts: [number, number][]) {
+  ctx.beginPath();
+  pts.forEach(([x, z], i) => {
+    const p = project(cam, x, 0, z);
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  });
 }
 
-function drawBackground(ctx: CanvasRenderingContext2D, v: View) {
-  const { cam } = v;
+// ---- static layer (wall, floor, pole, scoreboard frame): rendered once per size ----
+const SB = { y: HOOP_Y + 1.75, w: 2.3, h: 0.78 };
+function scoreboardRect(cam: Cam) {
+  const c = project(cam, 0, SB.y, WALL_Z);
+  const w = SB.w * c.k;
+  const h = SB.h * c.k;
+  return { x: c.x - w / 2, y: c.y - h / 2, w, h, k: c.k };
+}
+
+function drawStatic(ctx: CanvasRenderingContext2D, cam: Cam) {
   const { w, h, s } = cam;
   const wallY = project(cam, 0, 0, WALL_Z).y;
-  // wall
-  ctx.fillStyle = WALL;
+  // wall: soft tiled bricks
+  ctx.fillStyle = WALL_BASE;
   ctx.fillRect(0, 0, w, wallY);
-  // wall panels
-  ctx.fillStyle = WALL_DARK;
-  const pwid = 90 * s;
-  for (let x = cam.cx - pwid * 6 - ((cam.camX * 40 * s) % (pwid * 2)); x < w + pwid; x += pwid * 2) ctx.fillRect(x, 0, pwid, wallY);
-  // padding band at base of wall
-  ctx.fillStyle = C.grape;
-  ctx.fillRect(0, wallY - 22 * s, w, 22 * s);
-  ctx.fillStyle = INK;
-  ctx.fillRect(0, wallY - 22 * s - 2, w, 3);
-  // pennants
-  const flags = [C.coral, C.sun, C.teal, C.grape, C.coral, C.sun, C.teal];
-  const top = Math.max(0, (cam.cy0 - 306 * s) + 6 * s);
-  const step = 56 * s;
-  const n = Math.ceil(w / step) + 2;
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = INK;
-  ctx.beginPath();
-  ctx.moveTo(0, top + 4 * s);
-  ctx.quadraticCurveTo(w / 2, top + 22 * s, w, top + 4 * s);
-  ctx.stroke();
-  for (let i = 0; i < n; i++) {
-    const x = i * step - step * 0.3;
-    const t = x / w;
-    const y = top + 4 * s + 18 * s * 2 * t * (1 - t) * 1.0 + 1;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + 30 * s, y + 3 * s);
-    ctx.lineTo(x + 14 * s, y + 30 * s);
-    ctx.closePath();
-    fillStroke(ctx, flags[i % flags.length], 2.5);
+  const kw = project(cam, 0, 0, WALL_Z).k;
+  const bw = 0.62 * kw;
+  const bh = 0.28 * kw;
+  const rows = Math.ceil(wallY / bh) + 1;
+  for (let j = 0; j < rows; j++) {
+    const y = wallY - (j + 1) * bh;
+    const off = (j % 2) * bw * 0.5 - bw;
+    for (let x = off; x < w; x += bw) {
+      ctx.fillStyle = BRICKS[(((j * 7 + Math.round((x - off) / bw) * 13) % 3) + 3) % 3];
+      roundRect(ctx, x + 1, y + 1, bw - 2, bh - 2, 2.5 * s);
+      ctx.fill();
+    }
   }
+  // baseboard
+  ctx.fillStyle = C.grape;
+  ctx.fillRect(0, wallY - 0.3 * kw, w, 0.3 * kw);
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, wallY - 0.3 * kw - 1.5, w, 3);
   // floor
   ctx.fillStyle = FLOOR;
   ctx.fillRect(0, wallY, w, h - wallY);
   ctx.strokeStyle = FLOOR_LINE;
   ctx.lineWidth = 2;
-  for (let x = -10; x <= 10; x++) {
-    const a = project(cam, x * 0.9, 0, WALL_Z);
-    const b = project(cam, x * 0.9, 0, -2.2);
+  for (let x = -8; x <= 8; x++) {
+    const a = project(cam, x * 0.8, 0, WALL_Z);
+    const b = project(cam, x * 0.8, 0, -2.4);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
   }
   // key (paint)
-  const k = [project(cam, -2.1, 0, 1.2), project(cam, 2.1, 0, 1.2), project(cam, 1.5, 0, 9), project(cam, -1.5, 0, 9)];
-  quad(ctx, k);
-  ctx.fillStyle = 'rgba(255,107,91,0.78)';
+  const keyNear = HOOP_Z - 4.8;
+  groundPoly(ctx, cam, [[-2, WALL_Z], [2, WALL_Z], [2, keyNear], [-2, keyNear]]);
+  ctx.fillStyle = 'rgba(255,107,91,0.55)';
   ctx.fill();
-  ctx.lineWidth = 3;
+  const lines = () => {
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    // key outline + free-throw line
+    groundPoly(ctx, cam, [[-2, WALL_Z], [-2, keyNear], [2, keyNear], [2, WALL_Z]]);
+    ctx.stroke();
+    // free-throw circle (near half)
+    ctx.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * Math.PI;
+      const p = project(cam, Math.cos(a) * 1.8, 0, keyNear - Math.sin(a) * 1.8);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    // big three-point arc
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI;
+      const p = project(cam, Math.cos(a) * 7.2, 0, HOOP_Z - Math.sin(a) * 7.2);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+  };
   ctx.strokeStyle = INK;
-  ctx.stroke();
-  // free-throw line
-  const fl = [project(cam, -2.1, 0, 1.2), project(cam, 2.1, 0, 1.2)];
-  ctx.beginPath();
-  ctx.moveTo(fl[0].x, fl[0].y);
-  ctx.lineTo(fl[1].x, fl[1].y);
-  ctx.lineWidth = 5 * s;
+  ctx.lineWidth = 4.5 * s;
+  lines();
   ctx.strokeStyle = '#fff';
-  ctx.stroke();
-  // wall / floor line
+  ctx.lineWidth = 2 * s;
+  lines();
+  // wall / floor seam
   ctx.fillStyle = INK;
   ctx.fillRect(0, wallY - 1, w, 3);
+
+  // pole: reflection, base shadow, pole
+  const base = project(cam, 0, 0, POLE_Z);
+  const top = project(cam, 0, POLE_TOP, POLE_Z);
+  const g = ctx.createLinearGradient(0, base.y, 0, Math.min(h, base.y + 150 * s));
+  g.addColorStop(0, 'rgba(255,255,255,0.45)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(base.x - POLE_R * base.k, base.y, POLE_R * 2 * base.k, 150 * s);
+  ctx.fillStyle = 'rgba(31,37,68,0.18)';
+  ctx.beginPath();
+  ctx.ellipse(base.x, base.y, 0.45 * base.k, 0.14 * base.k, 0, 0, TAU);
+  ctx.fill();
+  const pw = POLE_R * 2 * base.k;
+  roundRect(ctx, base.x - pw / 2 - 1.5, top.y, pw + 3, base.y - top.y, 3);
+  fillStroke(ctx, '#FFFFFF', 2.5 * s);
+
+  // scoreboard frame (digits are drawn live)
+  const r = scoreboardRect(cam);
+  ctx.fillStyle = 'rgba(31,37,68,0.22)';
+  roundRect(ctx, r.x, r.y + 5 * s, r.w, r.h, 9 * s);
+  ctx.fill();
+  roundRect(ctx, r.x, r.y, r.w, r.h, 9 * s);
+  fillStroke(ctx, PANEL, 3.5 * s);
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1.5 * s;
+  ctx.beginPath();
+  ctx.moveTo(r.x + r.w / 2, r.y + r.h * 0.18);
+  ctx.lineTo(r.x + r.w / 2, r.y + r.h * 0.82);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(200,205,235,0.7)';
+  ctx.font = `700 ${7.5 * s}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BASKETS', r.x + r.w * 0.27, r.y + r.h * 0.2);
+  ctx.fillText('TIME', r.x + r.w * 0.73, r.y + r.h * 0.2);
+}
+
+function drawScoreboard(ctx: CanvasRenderingContext2D, v: View) {
+  const r = scoreboardRect(v.cam);
+  const size = r.h * 0.5;
+  ctx.font = `700 ${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = C.sun;
+  ctx.fillText(String(v.game.baskets), r.x + r.w * 0.27, r.y + r.h * 0.6);
+  ctx.fillStyle = C.coral;
+  ctx.fillText(String(Math.ceil(v.game.timeLeft - 1e-6)), r.x + r.w * 0.73, r.y + r.h * 0.6);
+}
+
+// ---- hoop ----
+/** Hoop pose with a quick vertical rattle after rim contact. */
+function shaken(game: Game): Vec3 {
+  const a = game.rimShake * 0.04 * Math.sin(game.rimT * 55);
+  return { x: game.hoop.x, y: game.hoop.y + a, z: game.hoop.z };
 }
 
 function drawBoard(ctx: CanvasRenderingContext2D, v: View) {
@@ -228,30 +250,21 @@ function drawBoard(ctx: CanvasRenderingContext2D, v: View) {
     project(cam, a, c, zb),
   ];
   const s = cam.s;
-  // soft shadow
   ctx.save();
-  ctx.translate(0, 6 * s);
+  ctx.translate(0, 4 * s);
   quad(ctx, corners(x0, x1, y0, y1));
-  ctx.fillStyle = 'rgba(31,37,68,0.18)';
+  ctx.fillStyle = 'rgba(31,37,68,0.2)';
   ctx.fill();
   ctx.restore();
-  const body = corners(x0, x1, y0, y1);
-  quad(ctx, body);
-  fillStroke(ctx, '#FFFFFF', 4);
-  // target square
-  const inner = corners(hp.x - 0.33, hp.x + 0.33, hp.y - 0.05, hp.y + 0.55);
-  quad(ctx, inner);
-  ctx.lineWidth = 4;
+  quad(ctx, corners(x0, x1, y0, y1));
+  fillStroke(ctx, '#FFFFFF', 3.5 * s);
+  quad(ctx, corners(hp.x - 0.33, hp.x + 0.33, hp.y - 0.02, hp.y + 0.5));
+  ctx.lineWidth = 3 * s;
   ctx.strokeStyle = C.coral;
   ctx.stroke();
-  // top shine
-  const sh = corners(x0 + 0.1, x1 - 0.1, y1 - 0.2, y1 - 0.1);
-  quad(ctx, sh);
-  ctx.fillStyle = 'rgba(90,169,255,0.25)';
-  ctx.fill();
 }
 
-function ringPts(cam: Cam, hp: Vec3, from: number, to: number, n = 20): P2[] {
+function ringPts(cam: Cam, hp: Vec3, from: number, to: number, n = 16): P2[] {
   const out: P2[] = [];
   for (let i = 0; i <= n; i++) {
     const a = from + ((to - from) * i) / n;
@@ -267,13 +280,14 @@ function strokePts(ctx: CanvasRenderingContext2D, pts: P2[]) {
   ctx.lineJoin = 'round';
   ctx.stroke();
 }
-/** Rim half: far = the side away from the camera (behind the ball), near = in front. */
+/** Rim half: far = the side away from the camera, near = in front. */
 function drawRimHalf(ctx: CanvasRenderingContext2D, v: View, far: boolean) {
   const { cam, game } = v;
-  const pts = far ? ringPts(cam, shaken(game), 0, Math.PI) : ringPts(cam, shaken(game), Math.PI, TAU);
-  const w = 7 * cam.s;
+  const hp = shaken(game);
+  const pts = far ? ringPts(cam, hp, 0, Math.PI) : ringPts(cam, hp, Math.PI, TAU);
+  const w = 4.5 * cam.s;
   ctx.strokeStyle = INK;
-  ctx.lineWidth = w + 5;
+  ctx.lineWidth = w + 3.5;
   strokePts(ctx, pts);
   ctx.strokeStyle = C.coral;
   ctx.lineWidth = w;
@@ -286,22 +300,22 @@ function drawBracket(ctx: CanvasRenderingContext2D, v: View) {
   const a = project(cam, hp.x, hp.y, hp.z + RIM_R);
   const b = project(cam, hp.x, hp.y - 0.04, boardZ(hp));
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 9 * cam.s;
+  ctx.lineWidth = 6 * cam.s;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(b.x, b.y);
   ctx.stroke();
   ctx.strokeStyle = '#B8BED6';
-  ctx.lineWidth = 4 * cam.s;
+  ctx.lineWidth = 2.5 * cam.s;
   ctx.stroke();
 }
 
 function drawNet(ctx: CanvasRenderingContext2D, v: View) {
   const { cam, game } = v;
   const hp = shaken(game);
-  const SEG = 12;
-  const ROWS = 5;
+  const SEG = 10;
+  const ROWS = 4;
   const sway = game.netSway * Math.sin(game.netT * 16) * Math.exp(-game.netT * 1.2);
   const grid: P2[][] = [];
   for (let r = 0; r <= ROWS; r++) {
@@ -309,7 +323,7 @@ function drawNet(ctx: CanvasRenderingContext2D, v: View) {
     const rad = RIM_R * (1 - 0.38 * t);
     const row: P2[] = [];
     for (let i = 0; i < SEG; i++) {
-      const a = (i / SEG) * TAU + 0.26;
+      const a = (i / SEG) * TAU + 0.3;
       const off = sway * 0.16 * t * t;
       row.push(project(cam, hp.x + Math.cos(a) * rad + off, hp.y - NET_DEPTH * t * (1 - game.netSway * 0.1 * (1 - t)), hp.z + Math.sin(a) * rad));
     }
@@ -319,99 +333,131 @@ function drawNet(ctx: CanvasRenderingContext2D, v: View) {
   const draw = (col: string, lw: number) => {
     ctx.strokeStyle = col;
     ctx.lineWidth = lw;
+    ctx.beginPath();
     for (let i = 0; i < SEG; i++) {
-      // diagonal strings
-      ctx.beginPath();
       for (let r = 0; r <= ROWS; r++) {
         const p = grid[r][(i + (r % 2)) % SEG];
         if (r === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
-      ctx.stroke();
     }
     for (let r = 1; r <= ROWS; r++) {
-      ctx.beginPath();
       for (let i = 0; i <= SEG; i++) {
         const p = grid[r][i % SEG];
         if (i === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
-      ctx.stroke();
     }
-  };
-  draw(INK, 4 * cam.s);
-  draw('#FFFFFF', 2 * cam.s);
-}
-
-function seams(ctx: CanvasRenderingContext2D, r: number, spin: number) {
-  ctx.save();
-  ctx.rotate(spin);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = Math.max(1.5, r * 0.09);
-  ctx.beginPath();
-  ctx.moveTo(-r, 0);
-  ctx.lineTo(r, 0);
-  ctx.moveTo(0, -r);
-  ctx.lineTo(0, r);
-  ctx.stroke();
-  for (const sgn of [-1, 1]) {
-    ctx.beginPath();
-    ctx.arc(sgn * r * 1.25, 0, r * 0.95, 0, TAU);
     ctx.stroke();
-  }
-  ctx.restore();
+  };
+  draw(INK, 3 * cam.s);
+  draw('#FFFFFF', 1.3 * cam.s);
 }
 
-function drawBall(ctx: CanvasRenderingContext2D, v: View, b: Ball, o: { scale?: number; spin?: number; alpha?: number; resting?: boolean } = {}) {
+// ---- balls ----
+const READY_ROT = startRot(0.3);
+/** Seam curves in ball-local coordinates: two great circles and two small "C" circles. */
+const SEAMS: number[][] = (() => {
+  const N = 18;
+  const curves: number[][] = [[], [], [], []];
+  for (let i = 0; i <= N; i++) {
+    const a = (i / N) * TAU;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    curves[0].push(ca, 0, sa);
+    curves[1].push(0, ca, sa);
+    const sp = Math.sin(1.0);
+    const cp = Math.cos(1.0);
+    curves[2].push(sp * ca, sp * sa, cp);
+    curves[3].push(sp * ca, sp * sa, -cp);
+  }
+  return curves;
+})();
+
+interface BallDraw {
+  b: Ball;
+  rot: number[];
+  alpha: number;
+  scale: number;
+  resting: boolean;
+}
+
+function drawShadow(ctx: CanvasRenderingContext2D, cam: Cam, d: BallDraw) {
+  const b = d.b;
+  const sp = project(cam, b.x, 0, b.z);
+  const hgt = Math.max(0, b.y - BALL_R);
+  const a = (0.28 / (1 + hgt * 0.5)) * d.alpha;
+  ctx.fillStyle = `rgba(31,37,68,${a.toFixed(3)})`;
+  const rx = BALL_R * sp.k * d.scale * (1 + Math.min(hgt, 3) * 0.08);
+  ctx.beginPath();
+  ctx.ellipse(sp.x, sp.y, rx, rx * 0.34, 0, 0, TAU);
+  ctx.fill();
+}
+
+function drawBall(ctx: CanvasRenderingContext2D, v: View, d: BallDraw) {
   const { cam } = v;
-  const scale = o.scale ?? 1;
-  const resting = o.resting ?? false;
-  const spin = o.spin ?? 0;
+  const b = d.b;
   const p = project(cam, b.x, b.y, b.z);
   let x = p.x;
   let y = p.y;
-  if (resting && v.drag.active) {
+  if (d.resting && v.drag.active) {
     x += v.drag.dx;
     y += v.drag.dy;
   }
-  const r = BALL_R * p.k * scale;
+  const r = BALL_R * p.k * d.scale;
   if (r < 1) return;
+  if (y + r < 0 || x + r < 0 || x - r > cam.w) return;
   ctx.save();
-  ctx.globalAlpha = o.alpha ?? 1;
-  // floor shadow
-  const sp = project(cam, b.x, 0, b.z);
-  const hgt = Math.max(0, b.y - BALL_R);
-  const sa = Math.max(0.05, 0.28 - hgt * 0.06);
-  ctx.fillStyle = `rgba(31,37,68,${sa})`;
-  ctx.beginPath();
-  ctx.ellipse(sp.x, sp.y, BALL_R * sp.k * 1.1, BALL_R * sp.k * 0.4, 0, 0, TAU);
-  ctx.fill();
-  ctx.save();
+  ctx.globalAlpha = d.alpha;
   ctx.translate(x, y);
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, TAU);
   ctx.fillStyle = ORANGE;
   ctx.fill();
+  // shade (lower-right crescent)
   ctx.save();
   ctx.clip();
-  seams(ctx, r, spin);
-  // shade
-  ctx.fillStyle = 'rgba(229,101,31,0.55)';
+  ctx.fillStyle = 'rgba(214,92,24,0.5)';
   ctx.beginPath();
-  ctx.arc(r * 0.35, r * 0.4, r * 1.15, 0, TAU);
+  ctx.arc(r * 0.34, r * 0.4, r * 1.2, 0, TAU);
   ctx.arc(0, 0, r, 0, TAU, true);
   ctx.fill('evenodd');
   ctx.restore();
+  // spinning seams: project each curve through the ball's orientation, keep the camera-facing half
+  const R = d.rot;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = Math.max(1, Math.min(2.6, r * 0.09));
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const c of SEAMS) {
+    let pen = false;
+    for (let i = 0; i < c.length; i += 3) {
+      const px = c[i];
+      const py = c[i + 1];
+      const pz = c[i + 2];
+      const vz = R[6] * px + R[7] * py + R[8] * pz;
+      if (vz > 0.04) {
+        pen = false;
+        continue;
+      }
+      const sx = (R[0] * px + R[1] * py + R[2] * pz) * r;
+      const sy = -(R[3] * px + R[4] * py + R[5] * pz) * r;
+      if (pen) ctx.lineTo(sx, sy);
+      else ctx.moveTo(sx, sy);
+      pen = true;
+    }
+  }
+  ctx.stroke();
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, TAU);
-  ctx.lineWidth = Math.max(2, 3 * cam.s);
-  ctx.strokeStyle = INK;
+  ctx.lineWidth = Math.max(1.5, Math.min(3, r * 0.11));
   ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.beginPath();
-  ctx.ellipse(-r * 0.4, -r * 0.45, r * 0.2, r * 0.12, -0.7, 0, TAU);
-  ctx.fill();
-  ctx.restore();
+  if (r > 7) {
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.4, -r * 0.45, r * 0.2, r * 0.11, -0.7, 0, TAU);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -432,32 +478,43 @@ function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   ctx.restore();
 }
 
+/** Subtle, text-free hint before the first shot: pulsing chevrons from the ball toward the hoop. */
 function drawHint(ctx: CanvasRenderingContext2D, v: View) {
-  const { cam } = v;
+  const { cam, game } = v;
   const s = cam.s;
-  const b = ballScreen(cam, v.game.startX, BALL_Y0, v.game.startZ);
-  const ph = (v.t * 1.3) % 1;
-  const len = 120 * s;
-  const y0 = b.y - b.r - 14 * s;
-  const y = y0 - ph * len;
-  const a = Math.sin(ph * Math.PI);
+  const b = project(cam, game.startX, BALL_Y0, game.startZ);
+  const h = project(cam, game.hoop.x, game.hoop.y, game.hoop.z);
+  const dx = h.x - b.x;
+  const dy = h.y - b.y;
+  const len = Math.hypot(dx, dy);
+  const ux = dx / len;
+  const uy = dy / len;
+  const ang = Math.atan2(ux, -uy);
   ctx.save();
-  ctx.globalAlpha = a;
-  // finger dot
-  ctx.beginPath();
-  ctx.arc(b.x, y, 15 * s, 0, TAU);
-  fillStroke(ctx, '#fff', 3);
-  ctx.globalAlpha = a * 0.7;
-  ctx.lineWidth = 6 * s;
-  ctx.strokeStyle = '#fff';
-  ctx.setLineDash([2, 12 * s]);
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(b.x, y0);
-  ctx.lineTo(b.x, y);
-  ctx.stroke();
+  ctx.lineJoin = 'round';
+  for (let i = 0; i < 3; i++) {
+    const ph = (v.t * 1.1 - i * 0.18) % 1;
+    const d = 62 * s + ((ph + 1) % 1) * 90 * s + i * 0;
+    const px = b.x + ux * d;
+    const py = b.y + uy * d;
+    ctx.globalAlpha = Math.sin(((ph + 1) % 1) * Math.PI) * 0.7;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.moveTo(-10 * s, 5 * s);
+    ctx.lineTo(0, -5 * s);
+    ctx.lineTo(10 * s, 5 * s);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 7 * s;
+    ctx.stroke();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3.5 * s;
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.restore();
-  drawText(ctx, 'Flick up to shoot!', cam.cx, b.y - b.r - 150 * s, 22 * s, '#fff');
 }
 
 function drawTimeCard(ctx: CanvasRenderingContext2D, v: View) {
@@ -467,10 +524,11 @@ function drawTimeCard(ctx: CanvasRenderingContext2D, v: View) {
   const pop = 1 - Math.pow(1 - t, 3);
   const cw = 230 * s;
   const ch = 130 * s;
+  const cy = cam.cy0 + 70 * s;
   ctx.save();
   ctx.fillStyle = `rgba(31,37,68,${0.35 * pop})`;
   ctx.fillRect(0, 0, cam.w, cam.h);
-  ctx.translate(cam.cx, cam.cy0 + 40 * s);
+  ctx.translate(cam.cx, cy);
   ctx.scale(0.6 + 0.4 * pop, 0.6 + 0.4 * pop);
   ctx.globalAlpha = pop;
   roundRect(ctx, -cw / 2, -ch / 2 + 6 * s, cw, ch, 24 * s);
@@ -479,70 +537,69 @@ function drawTimeCard(ctx: CanvasRenderingContext2D, v: View) {
   roundRect(ctx, -cw / 2, -ch / 2, cw, ch, 24 * s);
   fillStroke(ctx, C.sun, 4);
   ctx.restore();
-  ctx.save();
-  ctx.globalAlpha = pop;
-  drawText(ctx, 'Time!', cam.cx, cam.cy0 + 18 * s, 54 * s, '#fff', 1, -0.04);
-  drawText(ctx, `${game.baskets} basket${game.baskets === 1 ? '' : 's'}`, cam.cx, cam.cy0 + 70 * s, 24 * s, '#fff');
-  ctx.restore();
+  drawText(ctx, 'Time!', cam.cx, cy - 22 * s, 54 * s, '#fff', pop, -0.04);
+  drawText(ctx, `${game.baskets} basket${game.baskets === 1 ? '' : 's'}`, cam.cx, cy + 30 * s, 24 * s, '#fff', pop);
 }
 
 export function render(ctx: CanvasRenderingContext2D, v: View) {
   const { cam, game, fx } = v;
   const { w, h } = cam;
+  const dpr = ctx.getTransform().a || 1;
+
+  // cached static layer
+  const key = `${w}x${h}@${dpr}`;
+  if (fx.bgKey !== key || !fx.bg) {
+    const c = fx.bg ?? document.createElement('canvas');
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+    const g = c.getContext('2d')!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = C.bg;
+    g.fillRect(0, 0, w, h);
+    drawStatic(g, cam);
+    fx.bg = c;
+    fx.bgKey = key;
+  }
+
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = C.bg;
   ctx.fillRect(0, 0, w, h);
-
-  // play area (clipped on wide screens)
   ctx.save();
   if (cam.pw < w - 1) {
-    roundRect(ctx, cam.ox, 0, cam.pw, h, 0);
+    ctx.beginPath();
+    ctx.rect(cam.ox, 0, cam.pw, h);
     ctx.clip();
   }
-  drawBackground(ctx, v);
+  ctx.drawImage(fx.bg, 0, 0, w, h);
+  drawScoreboard(ctx, v);
   drawBoard(ctx, v);
   drawBracket(ctx, v);
 
-  // every ball is layered on its own: in front of the hoop, or between the rim's far and near halves
-  const items: { b: Ball; front: boolean; o: Parameters<typeof drawBall>[3] }[] = [];
+  // gather balls
+  const items: { d: BallDraw; front: boolean }[] = [];
   for (const f of game.balls) {
     const front = f.z < game.hoop.z - RIM_R * 0.9 || f.y > game.hoop.y + 0.8;
-    const fade = f.resolved ? Math.max(0, Math.min(1, (LINGER_SECS - f.deadT) / 0.25)) : 1;
-    items.push({ b: f, front, o: { spin: f.age * 6, alpha: fade } });
+    const fade = f.resolved ? Math.max(0, Math.min(1, (LINGER_SECS - f.deadT) / FADE_SECS)) : 1;
+    items.push({ d: { b: f, rot: f.rot, alpha: fade, scale: 1, resting: false }, front });
   }
   if (game.ready) {
-    const pop = Math.min(1, game.readyAge / 0.18);
-    const sc = 1 - Math.pow(1 - pop, 3);
-    items.push({ b: game.ready, front: true, o: { scale: 0.4 + 0.6 * sc + Math.sin(pop * Math.PI) * 0.1, resting: true } });
+    const pop = Math.min(1, game.readyAge / 0.2);
+    const e = 1 - Math.pow(1 - pop, 3);
+    items.push({ d: { b: game.ready, rot: READY_ROT, alpha: e, scale: 0.55 + 0.45 * e + Math.sin(pop * Math.PI) * 0.08, resting: true }, front: true });
   }
-  const farFirst = (a: { b: Ball }, c: { b: Ball }) => c.b.z - a.b.z;
+  // soft floor shadows first, then each ball layered against the rim on its own
+  for (const it of items) drawShadow(ctx, cam, it.d);
+  const farFirst = (a: { d: BallDraw }, c: { d: BallDraw }) => c.d.b.z - a.d.b.z;
   drawRimHalf(ctx, v, true);
-  for (const it of items.filter((i) => !i.front).sort(farFirst)) drawBall(ctx, v, it.b, it.o);
+  for (const it of items.filter((i) => !i.front).sort(farFirst)) drawBall(ctx, v, it.d);
   drawNet(ctx, v);
   drawRimHalf(ctx, v, false);
-  for (const it of items.filter((i) => i.front).sort(farFirst)) drawBall(ctx, v, it.b, it.o);
+  for (const it of items.filter((i) => i.front).sort(farFirst)) drawBall(ctx, v, it.d);
 
   if (v.hint && game.ready && !game.started) drawHint(ctx, v);
-
-  for (const c of fx.conf) {
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, 1 - c.age);
-    ctx.translate(c.x, c.y);
-    ctx.rotate(c.rot);
-    ctx.fillStyle = c.color;
-    ctx.fillRect(-4 * cam.s, -2.5 * cam.s, 8 * cam.s, 5 * cam.s);
-    ctx.restore();
-  }
-  for (const p of fx.pops) {
-    const t = p.age / 1.1;
-    const sc = t < 0.15 ? 0.5 + (t / 0.15) * 0.7 : 1.2 - Math.min(0.2, (t - 0.15) * 0.4);
-    drawText(ctx, p.text, p.x, p.y - t * 40 * cam.s, p.size * sc, p.color, Math.min(1, (1 - t) * 2.5), -0.05);
-  }
-
   if (game.phase === 'timeup' || game.phase === 'done') drawTimeCard(ctx, v);
   ctx.restore();
 
-  // outline around the play area on wide screens
   if (cam.pw < w - 1) {
     ctx.lineWidth = 3;
     ctx.strokeStyle = INK;

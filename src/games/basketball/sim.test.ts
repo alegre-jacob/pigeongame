@@ -6,6 +6,8 @@ import {
   HOOP_Y,
   HOOP_Z,
   RIM_R,
+  MAX_BALLS,
+  LINGER_SECS,
   SPAWN_DELAY,
   SPAWN_MIN_GAP,
   SPAWN_X,
@@ -74,7 +76,7 @@ describe('spawns', () => {
       if (i) expect(Math.abs(sp[i].x - sp[i - 1].x)).toBeGreaterThanOrEqual(SPAWN_MIN_GAP - 1e-9);
     }
     const xs = sp.map((p) => p.x);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(1.4);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.8);
   });
   it('the game moves to a new spawn after every shot', () => {
     const g = new Game(5);
@@ -256,5 +258,57 @@ describe('scoring & clock', () => {
     expect(events.filter((e) => e === 'done')).toHaveLength(1);
     expect(events.filter((e) => e === 'timeup')).toHaveLength(1);
     expect(events.indexOf('timeup')).toBeGreaterThan(events.lastIndexOf('make'));
+  });
+});
+
+describe('missed balls', () => {
+  it('hit the floor, come to rest or fade within ~3s of resolving, and are then removed', () => {
+    const g = new Game(4);
+    const f = fire(g, 12 * DEG); // clear miss
+    let guard = 0;
+    while (!f.resolved && guard++ < 600) g.step(DT);
+    expect(f.made).toBe(false);
+    let bounced = false;
+    for (let i = 0; i < 60 * 3.2; i++) {
+      const ev = g.step(DT);
+      if (ev.includes('floor')) bounced = true;
+    }
+    expect(f.y).toBeLessThanOrEqual(BALL_R + 0.02);
+    expect(Math.hypot(f.vx, f.vy, f.vz)).toBeLessThan(1.5);
+    expect(g.balls.includes(f)).toBe(false);
+    expect(LINGER_SECS).toBeLessThanOrEqual(3);
+    expect(bounced || f.y <= BALL_R + 0.02).toBe(true);
+  });
+  it('balls bounce on the floor with restitution (never gain height)', () => {
+    const g = new Game(1);
+    const f = fire(g, 12 * DEG);
+    Object.assign(f, { x: 1, y: 2, z: 3, vx: 0, vy: 0, vz: 0 });
+    let maxAfter = 0;
+    let hit = false;
+    for (let i = 0; i < 240; i++) {
+      g.step(DT);
+      if (f.y <= BALL_R + 0.01) hit = true;
+      else if (hit) maxAfter = Math.max(maxAfter, f.y);
+    }
+    expect(hit).toBe(true);
+    expect(maxAfter).toBeLessThan(2);
+  });
+  it('the ball count cap holds', () => {
+    const g = new Game(6);
+    let peak = 0;
+    for (let i = 0; i < 60 * 40; i++) {
+      if (g.canShoot()) g.shoot(aimFlick({ x: g.startX, z: g.startZ, s: g.startS }, 15 * DEG));
+      g.step(DT);
+      peak = Math.max(peak, g.balls.length);
+      expect(g.balls.length).toBeLessThanOrEqual(MAX_BALLS);
+    }
+    expect(peak).toBeGreaterThanOrEqual(4);
+    // forcing it: stuff the list with resolved balls and shoot
+    const h = new Game(6);
+    for (let k = 0; k < 20; k++) {
+      h.balls.push({ ...fire(new Game(6)), resolved: true, deadT: 0 });
+    }
+    h.shoot(aimFlick({ x: h.startX, z: h.startZ, s: h.startS }));
+    expect(h.balls.length).toBeLessThanOrEqual(MAX_BALLS);
   });
 });

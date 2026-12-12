@@ -4,7 +4,7 @@ import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
 import { BALL_Y0, Game, HOOP, idealAngle, resultDetail } from './sim';
 import type { Flick } from './sim';
-import { ballScreen, createFX, makeCam, project, render, spawnMake, updateFX } from './render';
+import { ballScreen, createFX, makeCam, project, render } from './render';
 
 /** How much of the drag the resting ball follows, and the window used to measure release velocity. */
 const FOLLOW = 0.35;
@@ -45,7 +45,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     const cam = makeCam(stage.width, stage.height, camX);
     const b = ballScreen(cam, game.startX, BALL_Y0, game.startZ);
     // generous: anywhere on/around the ball or in the lower part of the play area
-    return Math.hypot(x - b.x, y - b.y) < b.r * 2.6 || (y > b.y - b.r * 1.5 && Math.abs(x - cam.cx) < cam.pw / 2);
+    return Math.hypot(x - b.x, y - b.y) < b.r * 3 || (y > stage.height * 0.6 && Math.abs(x - cam.cx) < cam.pw / 2);
   };
 
   /** Release velocity (screen heights / s) from the last ~90ms of the drag. */
@@ -124,7 +124,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         const swish = events[k + 1] === 'swish';
         (swish ? sfx.great : sfx.good)();
         haptic(swish ? [12, 30, 24] : [14, 30, 14]);
-        spawnMake(fx, cam, game.hoop, swish);
       } else if (e === 'miss') sfx.bad();
       else if (e === 'timeup') sfx.done();
       else if (e === 'done' && !finished) {
@@ -132,7 +131,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
         ctx.onFinish(game.baskets, resultDetail(game));
       }
     });
-    updateFX(fx, dt);
     pushHud();
     render(stage.ctx, { game, fx, cam, drag, hint: true, t: time });
   });
