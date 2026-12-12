@@ -4,6 +4,7 @@ import type { GameMeta } from '../core/types';
 import { PRIOR_WEIGHT, priorHistogram, priorPercentile } from '../core/rank';
 import { ensureSession, supabase } from './supabase';
 import { addDays } from './dates';
+import { todayKey } from '../core/seed';
 import { KEYS, readJSON, writeJSON, type Histogram, type Ranking } from './storage';
 
 export type { Histogram, Ranking };
@@ -104,7 +105,7 @@ export function enqueue(day: string, game: string, raw: number): void {
 export async function flushQueue(client: SupabaseClient | null = supabase, today?: string): Promise<number> {
   const q = loadQueue();
   if (!client || q.length === 0) return 0;
-  const oldest = addDays(today ?? new Date().toISOString().slice(0, 10), -1);
+  const oldest = addDays(today ?? todayKey(), -1);
   const keep: QueuedSubmission[] = [];
   let sent = 0;
   for (const s of q) {
@@ -135,9 +136,9 @@ export async function submitScore(
   if (!client) return priorRanking(meta, raw);
   try {
     const stats = await withTimeout(rpcSubmit(client, day, meta.id, raw), TIMEOUT_MS);
-    // The server keeps the first submission; rank the score it actually stored.
-    const stored = typeof stats.raw === 'number' ? Number(stats.raw) : raw;
-    return rankFromStats(meta, stored, stats);
+    // The leaderboard keeps only the first submission, but the player is always ranked on the
+    // score they just played (the server computes the percentile for p_raw, see migration 005).
+    return rankFromStats(meta, raw, stats);
   } catch (e) {
     console.warn('[scores] submit failed, ranking against prior', e);
     enqueue(day, meta.id, raw);
