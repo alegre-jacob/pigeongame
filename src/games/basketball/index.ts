@@ -2,9 +2,9 @@ import type { GameContext, GameModule } from '../../core/types';
 import { createStage, startLoop } from '../../core/canvas';
 import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
-import { BALL_Y0, Game, resultDetail } from './sim';
+import { BALL_Y0, Game, HOOP, idealAngle, resultDetail } from './sim';
 import type { Flick } from './sim';
-import { ballScreen, createFX, makeCam, render, spawnMake, updateFX } from './render';
+import { ballScreen, createFX, makeCam, project, render, spawnMake, updateFX } from './render';
 
 /** How much of the drag the resting ball follows, and the window used to measure release velocity. */
 const FOLLOW = 0.35;
@@ -27,7 +27,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   let samples: Sample[] = [];
   let downAt = { x: 0, y: 0 };
   let ballAge = 0;
-  let camX = game.startX;
+  // The camera never moves: the ball spawns at different spots on screen and the hoop stays put.
+  const camX = 0;
   let time = 0;
   let finished = false;
   let lastHud = '';
@@ -62,6 +63,21 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     return { vx: (last.x - first.x) / dt / H, vy: (last.y - first.y) / dt / H };
   };
 
+  /**
+   * Aim is relative to what the player sees: swiping along the on-screen line from the ball to
+   * the hoop is the perfect shot from any spawn. Rotate the screen flick so that line maps to
+   * the sim's ideal angle for this spawn (the error from the line is kept 1:1).
+   */
+  const toWorldFlick = (f: Flick): Flick => {
+    const cam = makeCam(stage.width, stage.height, camX);
+    const b = project(cam, game.startX, BALL_Y0, game.startZ);
+    const h = project(cam, HOOP.x, HOOP.y, HOOP.z);
+    const screenIdeal = Math.atan2(h.x - b.x, b.y - h.y);
+    const sp = Math.hypot(f.vx, f.vy);
+    const ang = Math.atan2(f.vx, -f.vy) - screenIdeal + idealAngle({ x: game.startX, z: game.startZ, s: game.startS });
+    return f.vy >= 0 ? f : { vx: sp * Math.sin(ang), vy: -sp * Math.cos(ang) };
+  };
+
   const detach = attachDrag(stage.canvas, {
     onDown(p) {
       if (!game.canShoot() || !nearBall(p.x, p.y)) return;
@@ -83,7 +99,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       samples.push(p);
       drag.active = false;
       drag.dx = drag.dy = 0;
-      if (game.shoot(releaseFlick())) {
+      if (game.shoot(toWorldFlick(releaseFlick()))) {
         sfx.whoosh();
         haptic(10);
         pushHud();
@@ -102,7 +118,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     if (before !== 'ready' && game.phase === 'ready') ballAge = 0;
     else ballAge += dt;
     if (!game.canShoot()) drag.active = false;
-    camX += (game.startX - camX) * Math.min(1, dt * 9);
     const cam = makeCam(stage.width, stage.height, camX);
     for (const e of events) {
       if (e === 'rim') {
