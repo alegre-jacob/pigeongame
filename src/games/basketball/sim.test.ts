@@ -9,8 +9,6 @@ import {
   SPAWN_DELAY,
   SPAWN_MIN_GAP,
   SPAWN_X,
-  SPAWN_Z0,
-  SPAWN_Z1,
   aimFlick,
   collideBalls,
   collideRing,
@@ -72,9 +70,8 @@ describe('spawns', () => {
     const sp = genSpawns(123);
     for (let i = 0; i < sp.length; i++) {
       expect(Math.abs(sp[i].x)).toBeLessThanOrEqual(SPAWN_X);
-      expect(sp[i].z).toBeGreaterThanOrEqual(SPAWN_Z0);
-      expect(sp[i].z).toBeLessThanOrEqual(SPAWN_Z1);
-      if (i) expect(Math.hypot(sp[i].x - sp[i - 1].x, (sp[i].z - sp[i - 1].z) * 1.2)).toBeGreaterThanOrEqual(SPAWN_MIN_GAP - 1e-9);
+      expect(sp[i].z).toBe(0); // only the horizontal position changes
+      if (i) expect(Math.abs(sp[i].x - sp[i - 1].x)).toBeGreaterThanOrEqual(SPAWN_MIN_GAP - 1e-9);
     }
     const xs = sp.map((p) => p.x);
     expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(1.4);

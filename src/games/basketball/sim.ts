@@ -26,10 +26,8 @@ export const NET_DEPTH = 0.55;
 // ---- rules ----
 export const TIME_LIMIT = 45;
 export const TIMEUP_SECS = 1.5;
-/** Ball spawn range: lateral x is +-SPAWN_X, depth z in [SPAWN_Z0, SPAWN_Z1] (metres, relative to the old fixed spot). */
+/** Ball spawn range: only lateral x varies (+-SPAWN_X metres); depth is always the same (z = 0). */
 export const SPAWN_X = 0.9;
-export const SPAWN_Z0 = -0.5;
-export const SPAWN_Z1 = 0.6;
 /** Min distance between consecutive spawns. */
 export const SPAWN_MIN_GAP = 0.6;
 /** Depth error (m) added per radian of swipe-angle error from the ideal line; sign is per-spawn. */
@@ -88,11 +86,11 @@ export function genSpawns(seed: number, n = 160): Spawn[] {
     for (let tries = 0; tries < 30; tries++) {
       sp = {
         x: (r() * 2 - 1) * SPAWN_X,
-        z: SPAWN_Z0 + r() * (SPAWN_Z1 - SPAWN_Z0),
+        z: 0,
         s: r() < 0.5 ? -1 : 1,
       };
       const p = out[i - 1];
-      if (!p || Math.hypot(sp.x - p.x, (sp.z - p.z) * 1.2) >= SPAWN_MIN_GAP) break;
+      if (!p || Math.abs(sp.x - p.x) >= SPAWN_MIN_GAP) break;
     }
     out.push(sp);
   }
