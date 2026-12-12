@@ -25,7 +25,6 @@ export const NET_DEPTH = 0.55;
 
 // ---- rules ----
 export const TIME_LIMIT = 45;
-export const RESET_SECS = 0.4;
 export const TIMEUP_SECS = 1.5;
 /** Ball spawn range: lateral x is +-SPAWN_X, depth z in [SPAWN_Z0, SPAWN_Z1] (metres, relative to the old fixed spot). */
 export const SPAWN_X = 0.9;
@@ -176,10 +175,62 @@ export function collideBoard(b: Ball, hoop: Vec3, r = BALL_R, e = REST_BOARD): b
 }
 
 // ---- game ----
-export type Phase = 'ready' | 'flight' | 'reset' | 'timeup' | 'done';
-export type GameEvent = 'shoot' | 'rim' | 'board' | 'make' | 'swish' | 'floor' | 'miss' | 'timeup' | 'done';
+export type Phase = 'play' | 'timeup' | 'done';
+export type GameEvent = 'shoot' | 'rim' | 'board' | 'make' | 'swish' | 'floor' | 'miss' | 'ball' | 'timeup' | 'done';
 
 const SUB = 1 / 240;
+/** Fixed delay between releasing a shot and the next ball appearing, whatever the last ball is doing. */
+export const SPAWN_DELAY = 0.55;
+/** How long a finished ball lingers (bouncing / fading) before it is removed. */
+export const LINGER_SECS = 0.8;
+export const REST_BALL = 0.8;
+
+/** Sphere-sphere elastic collision, equal masses. Never adds energy. Returns true on contact. */
+export function collideBalls(a: Ball, b: Ball, r = BALL_R, e = REST_BALL): boolean {
+  let nx = b.x - a.x;
+  let ny = b.y - a.y;
+  let nz = b.z - a.z;
+  const d = Math.hypot(nx, ny, nz);
+  if (d >= 2 * r) return false;
+  if (d < 1e-9) {
+    nx = 1;
+    ny = 0;
+    nz = 0;
+  } else {
+    nx /= d;
+    ny /= d;
+    nz /= d;
+  }
+  const push = (2 * r - d) / 2;
+  a.x -= nx * push;
+  a.y -= ny * push;
+  a.z -= nz * push;
+  b.x += nx * push;
+  b.y += ny * push;
+  b.z += nz * push;
+  const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny + (b.vz - a.vz) * nz;
+  if (vn >= 0) return true;
+  const j = (-(1 + e) * vn) / 2;
+  a.vx -= j * nx;
+  a.vy -= j * ny;
+  a.vz -= j * nz;
+  b.vx += j * nx;
+  b.vy += j * ny;
+  b.vz += j * nz;
+  return true;
+}
+
+/** A shot ball. Each one resolves (make / miss) independently. */
+export interface FlightBall extends Ball {
+  touched: boolean;
+  made: boolean;
+  swish: boolean;
+  resolved: boolean;
+  age: number;
+  /** Seconds since it resolved (drives fade-out and removal). */
+  deadT: number;
+  restT: number;
+}
 
 export class Game {
   readonly spawns: Spawn[];
@@ -189,27 +240,27 @@ export class Game {
   shots = 0;
   timeLeft = TIME_LIMIT;
   started = false;
-  phase: Phase = 'ready';
+  phase: Phase = 'play';
   phaseT = 0;
+  /** The spawn of the waiting ball (also the last one while the next is on its way). */
   startX = 0;
   startZ = 0;
   startS: 1 | -1 = 1;
+  /** The ball waiting to be shot, or null during the spawn delay / after time-up. */
+  ready: Ball | null;
+  readyAge = 0;
+  balls: FlightBall[] = [];
+  private spawnIn = -1;
   rimShake = 0;
   rimT = 0;
-  restT = 0;
-  ball: Ball;
-  touched = false;
-  made = false;
-  resolved = false;
   lastSwish = false;
-  flightT = 0;
   netSway = 0;
   netT = 0;
 
   constructor(seed: number) {
     this.spawns = genSpawns(seed);
     this.applySpawn(0);
-    this.ball = this.restBall();
+    this.ready = this.restBall();
   }
 
   private applySpawn(i: number) {
@@ -224,7 +275,12 @@ export class Game {
   }
 
   canShoot() {
-    return this.phase === 'ready' && this.timeLeft > 0;
+    return this.phase === 'play' && this.ready !== null && this.timeLeft > 0;
+  }
+
+  /** Balls still deciding make / miss. */
+  get live() {
+    return this.balls.filter((b) => !b.resolved).length;
   }
 
   /** Release a flick. Returns false (ball stays put) if it's not an upward, strong-enough flick. */
@@ -234,14 +290,12 @@ export class Game {
     if (!l) return false;
     this.started = true;
     this.shots++;
-    this.ball = { x: this.startX, y: BALL_Y0, z: this.startZ, ...l };
-    this.restT = 0;
-    this.touched = false;
-    this.made = false;
-    this.resolved = false;
-    this.flightT = 0;
-    this.phase = 'flight';
-    this.phaseT = 0;
+    this.balls.push({
+      x: this.startX, y: BALL_Y0, z: this.startZ, ...l,
+      touched: false, made: false, swish: false, resolved: false, age: 0, deadT: 0, restT: 0,
+    });
+    this.ready = null;
+    this.spawnIn = SPAWN_DELAY;
     return true;
   }
 
@@ -251,19 +305,29 @@ export class Game {
     this.netT += dt;
     this.rimT += dt;
     this.rimShake *= Math.exp(-5 * dt);
-    // clock
-    if (this.started && this.phase !== 'timeup' && this.phase !== 'done') this.timeLeft = Math.max(0, this.timeLeft - dt);
     this.phaseT += dt;
+    if (this.started && this.phase === 'play') this.timeLeft = Math.max(0, this.timeLeft - dt);
 
-    if (this.phase === 'flight' || this.phase === 'reset') this.integrate(dt, ev);
+    // constant cadence: the next ball arrives a fixed delay after release
+    if (this.ready) this.readyAge += dt;
+    else if (this.phase === 'play' && this.spawnIn >= 0) {
+      this.spawnIn -= dt;
+      if (this.spawnIn <= 0 && this.timeLeft > 0) {
+        this.applySpawn(this.shots);
+        this.ready = this.restBall();
+        this.readyAge = 0;
+        this.spawnIn = -1;
+      }
+    }
 
-    if (this.phase === 'flight' && this.resolved) {
-      this.phase = 'reset';
+    this.integrate(dt, ev);
+    this.balls = this.balls.filter((b) => !b.resolved || b.deadT < LINGER_SECS);
+
+    if (this.phase === 'play' && this.timeLeft <= 0 && this.live === 0) {
+      this.ready = null;
+      this.phase = 'timeup';
       this.phaseT = 0;
-    } else if (this.phase === 'reset' && this.phaseT >= RESET_SECS) {
-      this.nextBall();
-    } else if (this.phase === 'ready' && this.timeLeft <= 0) {
-      this.toTimeUp(ev);
+      ev.push('timeup');
     } else if (this.phase === 'timeup' && this.phaseT >= TIMEUP_SECS) {
       this.phase = 'done';
       ev.push('done');
@@ -271,105 +335,107 @@ export class Game {
     return ev;
   }
 
-  private nextBall() {
-    this.applySpawn(this.shots);
-    this.ball = this.restBall();
-    this.phase = 'ready';
-    this.phaseT = 0;
-  }
-
-  private toTimeUp(ev: GameEvent[]) {
-    this.phase = 'timeup';
-    this.phaseT = 0;
-    ev.push('timeup');
-  }
-
   private integrate(dt: number, ev: GameEvent[]) {
-    const b = this.ball;
-    const live = this.phase === 'flight';
+    if (!this.balls.length) return;
     const n = Math.max(1, Math.ceil(dt / SUB));
     const h = dt / n;
     for (let i = 0; i < n; i++) {
-      const py = b.y;
-      b.vy -= GRAVITY * h;
-      b.x += b.vx * h;
-      b.y += b.vy * h;
-      b.z += b.vz * h;
-      if (live) this.flightT += h;
-
-      if (Math.abs(b.y - this.hoop.y) < BALL_R + 0.05 && collideRing(b, this.hoop)) {
-        if (live && !this.touched) this.touched = true;
-        this.rimShake = 1;
-        this.rimT = 0;
-        this.netSway = Math.max(this.netSway, 0.3);
-        ev.push('rim');
-      }
-      if (collideBoard(b, this.hoop)) {
-        if (live) this.touched = true;
-        ev.push('board');
-      }
-      // score: centre crosses the rim plane downward inside the ring
-      if (live && !this.made && !this.resolved && b.vy < 0 && py > this.hoop.y && b.y <= this.hoop.y) {
-        if (Math.hypot(b.x - this.hoop.x, b.z - this.hoop.z) < RIM_R) this.score(ev);
-      }
-      // net: funnel + drag
-      if (this.made && b.y < this.hoop.y && b.y > this.hoop.y - NET_DEPTH - 0.2) {
-        b.vx += (this.hoop.x - b.x) * 40 * h;
-        b.vz += (this.hoop.z - b.z) * 40 * h;
-        const damp = Math.exp(-6 * h);
-        b.vx *= damp;
-        b.vz *= damp;
-        b.vy *= Math.exp(-1.4 * h);
-      }
-      // a ball balanced on the rim gets nudged off after ~0.8s
-      if (!this.made && Math.abs(b.y - this.hoop.y) < BALL_R + 0.12 && Math.hypot(b.vx, b.vy, b.vz) < 0.9) {
-        this.restT += h;
-        if (this.restT > 0.8) {
-          const dx = b.x - this.hoop.x;
-          const dz = b.z - this.hoop.z;
-          const d = Math.hypot(dx, dz) || 1;
-          b.vx += (dx / d) * 1.2;
-          b.vz += (dz / d) * 1.2;
-          b.vy -= 0.5;
-          this.restT = 0;
+      for (const b of this.balls) this.stepBall(b, h, ev);
+      for (let a = 0; a < this.balls.length; a++) {
+        for (let c = a + 1; c < this.balls.length; c++) {
+          if (collideBalls(this.balls[a], this.balls[c])) {
+            if (!this.balls[a].resolved) this.balls[a].touched = true;
+            if (!this.balls[c].resolved) this.balls[c].touched = true;
+          }
         }
-      } else this.restT = 0;
-      if (b.z > WALL_Z - BALL_R && b.vz > 0) {
-        b.z = WALL_Z - BALL_R;
-        b.vz *= -0.4;
-      }
-      if (b.y < BALL_R && b.vy < 0) {
-        b.y = BALL_R;
-        if (b.vy < -1.5) ev.push('floor');
-        b.vy = -b.vy * REST_FLOOR;
-        b.vx *= 0.85;
-        b.vz *= 0.85;
-        if (live && !this.resolved) this.resolve(ev);
-      }
-      if (live && !this.resolved) {
-        if (this.made ? b.y < this.hoop.y - NET_DEPTH - 0.15 : b.vy < 0 && b.y < this.hoop.y - 0.7) this.resolve(ev);
-        else if (this.flightT > 4) this.resolve(ev);
       }
     }
   }
 
-  private score(ev: GameEvent[]) {
-    this.made = true;
+  private stepBall(f: FlightBall, h: number, ev: GameEvent[]) {
+    const b = f;
+    const live = !f.resolved;
+    f.age += h;
+    if (!live) f.deadT += h;
+    const py = b.y;
+    b.vy -= GRAVITY * h;
+    b.x += b.vx * h;
+    b.y += b.vy * h;
+    b.z += b.vz * h;
+
+    if (Math.abs(b.y - this.hoop.y) < BALL_R + 0.05 && collideRing(b, this.hoop)) {
+      if (live) f.touched = true;
+      this.rimShake = 1;
+      this.rimT = 0;
+      this.netSway = Math.max(this.netSway, 0.3);
+      ev.push('rim');
+    }
+    if (collideBoard(b, this.hoop)) {
+      if (live) f.touched = true;
+      ev.push('board');
+    }
+    // score: centre crosses the rim plane downward inside the ring
+    if (live && !f.made && b.vy < 0 && py > this.hoop.y && b.y <= this.hoop.y) {
+      if (Math.hypot(b.x - this.hoop.x, b.z - this.hoop.z) < RIM_R) this.score(f, ev);
+    }
+    // net: funnel + drag
+    if (f.made && b.y < this.hoop.y && b.y > this.hoop.y - NET_DEPTH - 0.2) {
+      b.vx += (this.hoop.x - b.x) * 40 * h;
+      b.vz += (this.hoop.z - b.z) * 40 * h;
+      const damp = Math.exp(-6 * h);
+      b.vx *= damp;
+      b.vz *= damp;
+      b.vy *= Math.exp(-1.4 * h);
+    }
+    // a ball balanced on the rim gets nudged off after ~0.8s
+    if (live && !f.made && Math.abs(b.y - this.hoop.y) < BALL_R + 0.12 && Math.hypot(b.vx, b.vy, b.vz) < 0.9) {
+      f.restT += h;
+      if (f.restT > 0.8) {
+        const dx = b.x - this.hoop.x;
+        const dz = b.z - this.hoop.z;
+        const d = Math.hypot(dx, dz) || 1;
+        b.vx += (dx / d) * 1.2;
+        b.vz += (dz / d) * 1.2;
+        b.vy -= 0.5;
+        f.restT = 0;
+      }
+    } else f.restT = 0;
+    if (b.z > WALL_Z - BALL_R && b.vz > 0) {
+      b.z = WALL_Z - BALL_R;
+      b.vz *= -0.4;
+    }
+    if (b.y < BALL_R && b.vy < 0) {
+      b.y = BALL_R;
+      if (b.vy < -1.5) ev.push('floor');
+      b.vy = -b.vy * REST_FLOOR;
+      b.vx *= 0.85;
+      b.vz *= 0.85;
+      if (live) this.resolve(f, ev);
+    }
+    if (live && !f.resolved) {
+      if (f.made ? b.y < this.hoop.y - NET_DEPTH - 0.15 : b.vy < 0 && b.y < this.hoop.y - 0.7) this.resolve(f, ev);
+      else if (f.age > 4) this.resolve(f, ev);
+    }
+  }
+
+  private score(f: FlightBall, ev: GameEvent[]) {
+    f.made = true;
     this.baskets++;
-    this.lastSwish = !this.touched;
-    if (this.lastSwish) this.swishes++;
-    this.netSway = this.lastSwish ? 1 : 0.6;
+    f.swish = !f.touched;
+    this.lastSwish = f.swish;
+    if (f.swish) this.swishes++;
+    this.netSway = f.swish ? 1 : 0.6;
     this.netT = 0;
     ev.push('make');
-    if (this.lastSwish) ev.push('swish');
+    if (f.swish) ev.push('swish');
   }
 
-  private resolve(ev: GameEvent[]) {
-    this.resolved = true;
-    if (!this.made) ev.push('miss');
+  private resolve(f: FlightBall, ev: GameEvent[]) {
+    f.resolved = true;
+    f.deadT = 0;
+    if (!f.made) ev.push('miss');
   }
 
-  /** Close out the clock for tests / when time has run out. */
   get over() {
     return this.phase === 'done';
   }

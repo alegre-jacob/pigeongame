@@ -1,7 +1,7 @@
 /** Canvas drawing for Basketball. Pure view code: everything arrives via a View. */
 import { roundRect, theme } from '../../core/theme';
-import { BALL_R, BALL_Y0, BOARD_BOTTOM, BOARD_TOP, BOARD_W, NET_DEPTH, RIM_R, WALL_Z, boardZ } from './sim';
-import type { Game, Vec3 } from './sim';
+import { BALL_R, BALL_Y0, LINGER_SECS, BOARD_BOTTOM, BOARD_TOP, BOARD_W, NET_DEPTH, RIM_R, WALL_Z, boardZ } from './sim';
+import type { Ball, Game, Vec3 } from './sim';
 
 const C = theme.color;
 const FONT = theme.font.display;
@@ -81,7 +81,7 @@ const rnd = (fx: FX) => {
   return fx.seed / 4294967296;
 };
 
-export function updateFX(fx: FX, game: Game, dt: number) {
+export function updateFX(fx: FX, dt: number) {
   for (const p of fx.pops) p.age += dt;
   fx.pops = fx.pops.filter((p) => p.age < 1.1);
   for (const c of fx.conf) {
@@ -92,7 +92,6 @@ export function updateFX(fx: FX, game: Game, dt: number) {
     c.rot += dt * 9;
   }
   fx.conf = fx.conf.filter((c) => c.age < 1);
-  if (game.phase === 'flight') fx.spin += (3 + game.ball.vz * 0.5) * dt;
 }
 
 export function spawnMake(fx: FX, cam: Cam, hoop: Vec3, swish: boolean) {
@@ -117,8 +116,6 @@ export interface View {
   /** Finger drag offset of the resting ball, in px. */
   drag: { active: boolean; dx: number; dy: number };
   hint: boolean;
-  /** Seconds since the current ball appeared. */
-  ballAge: number;
   t: number;
 }
 
@@ -365,10 +362,11 @@ function seams(ctx: CanvasRenderingContext2D, r: number, spin: number) {
   ctx.restore();
 }
 
-function drawBall(ctx: CanvasRenderingContext2D, v: View, scale = 1) {
-  const { cam, game, fx } = v;
-  const b = game.ball;
-  const resting = game.phase === 'ready';
+function drawBall(ctx: CanvasRenderingContext2D, v: View, b: Ball, o: { scale?: number; spin?: number; alpha?: number; resting?: boolean } = {}) {
+  const { cam } = v;
+  const scale = o.scale ?? 1;
+  const resting = o.resting ?? false;
+  const spin = o.spin ?? 0;
   const p = project(cam, b.x, b.y, b.z);
   let x = p.x;
   let y = p.y;
@@ -378,6 +376,8 @@ function drawBall(ctx: CanvasRenderingContext2D, v: View, scale = 1) {
   }
   const r = BALL_R * p.k * scale;
   if (r < 1) return;
+  ctx.save();
+  ctx.globalAlpha = o.alpha ?? 1;
   // floor shadow
   const sp = project(cam, b.x, 0, b.z);
   const hgt = Math.max(0, b.y - BALL_R);
@@ -394,7 +394,7 @@ function drawBall(ctx: CanvasRenderingContext2D, v: View, scale = 1) {
   ctx.fill();
   ctx.save();
   ctx.clip();
-  seams(ctx, r, fx.spin);
+  seams(ctx, r, spin);
   // shade
   ctx.fillStyle = 'rgba(229,101,31,0.55)';
   ctx.beginPath();
@@ -411,6 +411,7 @@ function drawBall(ctx: CanvasRenderingContext2D, v: View, scale = 1) {
   ctx.beginPath();
   ctx.ellipse(-r * 0.4, -r * 0.45, r * 0.2, r * 0.12, -0.7, 0, TAU);
   ctx.fill();
+  ctx.restore();
   ctx.restore();
 }
 
@@ -434,7 +435,7 @@ function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
 function drawHint(ctx: CanvasRenderingContext2D, v: View) {
   const { cam } = v;
   const s = cam.s;
-  const b = ballScreen(cam, v.game.ball.x, BALL_Y0, v.game.ball.z);
+  const b = ballScreen(cam, v.game.startX, BALL_Y0, v.game.startZ);
   const ph = (v.t * 1.3) % 1;
   const len = 120 * s;
   const y0 = b.y - b.r - 14 * s;
@@ -502,21 +503,26 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
   drawBoard(ctx, v);
   drawBracket(ctx, v);
 
-  const b = game.ball;
-  const frontBall = b.z < game.hoop.z - RIM_R * 0.9 || b.y > game.hoop.y + 0.8;
-  const behindNet = !frontBall;
+  // every ball is layered on its own: in front of the hoop, or between the rim's far and near halves
+  const items: { b: Ball; front: boolean; o: Parameters<typeof drawBall>[3] }[] = [];
+  for (const f of game.balls) {
+    const front = f.z < game.hoop.z - RIM_R * 0.9 || f.y > game.hoop.y + 0.8;
+    const fade = f.resolved ? Math.max(0, Math.min(1, (LINGER_SECS - f.deadT) / 0.25)) : 1;
+    items.push({ b: f, front, o: { spin: f.age * 6, alpha: fade } });
+  }
+  if (game.ready) {
+    const pop = Math.min(1, game.readyAge / 0.18);
+    const sc = 1 - Math.pow(1 - pop, 3);
+    items.push({ b: game.ready, front: true, o: { scale: 0.4 + 0.6 * sc + Math.sin(pop * Math.PI) * 0.1, resting: true } });
+  }
+  const farFirst = (a: { b: Ball }, c: { b: Ball }) => c.b.z - a.b.z;
   drawRimHalf(ctx, v, true);
-  if (behindNet && game.phase !== 'ready') drawBall(ctx, v);
+  for (const it of items.filter((i) => !i.front).sort(farFirst)) drawBall(ctx, v, it.b, it.o);
   drawNet(ctx, v);
   drawRimHalf(ctx, v, false);
+  for (const it of items.filter((i) => i.front).sort(farFirst)) drawBall(ctx, v, it.b, it.o);
 
-  if (game.phase === 'ready') {
-    const pop = Math.min(1, v.ballAge / 0.18);
-    const sc = 1 - Math.pow(1 - pop, 3) * 1;
-    drawBall(ctx, v, 0.4 + 0.6 * sc + Math.sin(pop * Math.PI) * 0.1);
-  } else if (frontBall) drawBall(ctx, v);
-
-  if (v.hint && game.phase === 'ready' && !game.started) drawHint(ctx, v);
+  if (v.hint && game.ready && !game.started) drawHint(ctx, v);
 
   for (const c of fx.conf) {
     ctx.save();

@@ -26,7 +26,6 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   const drag = { active: false, dx: 0, dy: 0 };
   let samples: Sample[] = [];
   let downAt = { x: 0, y: 0 };
-  let ballAge = 0;
   // The camera never moves: the ball spawns at different spots on screen and the hoop stays put.
   const camX = 0;
   let time = 0;
@@ -44,7 +43,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
 
   const nearBall = (x: number, y: number) => {
     const cam = makeCam(stage.width, stage.height, camX);
-    const b = ballScreen(cam, game.ball.x, BALL_Y0, game.ball.z);
+    const b = ballScreen(cam, game.startX, BALL_Y0, game.startZ);
     // generous: anywhere on/around the ball or in the lower part of the play area
     return Math.hypot(x - b.x, y - b.y) < b.r * 2.6 || (y > b.y - b.r * 1.5 && Math.abs(x - cam.cx) < cam.pw / 2);
   };
@@ -113,31 +112,29 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
 
   const stop = startLoop((dt) => {
     time += dt;
-    const before = game.phase;
     const events = game.step(dt);
-    if (before !== 'ready' && game.phase === 'ready') ballAge = 0;
-    else ballAge += dt;
     if (!game.canShoot()) drag.active = false;
     const cam = makeCam(stage.width, stage.height, camX);
-    for (const e of events) {
+    events.forEach((e, k) => {
       if (e === 'rim') {
         sfx.hit();
         haptic(6);
       } else if (e === 'board') sfx.tick();
       else if (e === 'make') {
-        (game.lastSwish ? sfx.great : sfx.good)();
-        haptic(game.lastSwish ? [12, 30, 24] : [14, 30, 14]);
-        spawnMake(fx, cam, game.hoop, game.lastSwish);
+        const swish = events[k + 1] === 'swish';
+        (swish ? sfx.great : sfx.good)();
+        haptic(swish ? [12, 30, 24] : [14, 30, 14]);
+        spawnMake(fx, cam, game.hoop, swish);
       } else if (e === 'miss') sfx.bad();
       else if (e === 'timeup') sfx.done();
       else if (e === 'done' && !finished) {
         finished = true;
         ctx.onFinish(game.baskets, resultDetail(game));
       }
-    }
-    updateFX(fx, game, dt);
+    });
+    updateFX(fx, dt);
     pushHud();
-    render(stage.ctx, { game, fx, cam, drag, hint: true, ballAge, t: time });
+    render(stage.ctx, { game, fx, cam, drag, hint: true, t: time });
   });
 
   pushHud();
