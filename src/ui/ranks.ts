@@ -1,6 +1,4 @@
-import type { GameRecord } from '../services/storage';
 import type { IconName } from './components/Icon';
-import { MIN_LIVE_FOR_CURVE } from '../services/scores';
 
 /** Fun bird-themed rank titles by overall Pigeon Score band, plus shared colour helpers. */
 
@@ -44,8 +42,3 @@ export function flightTier(p: number): 'teal' | 'sun' | 'coral' {
 
 /** Whole-number "percent beaten", clamped like betterThanLabel (0–99). */
 export const beatPct = (p: number) => Math.max(0, Math.min(99, Math.round(p)));
-
-/** True while any game's ranking leans on the prior rather than plenty of real scores. */
-export function isPriorBased(records: (GameRecord | null)[]): boolean {
-  return records.some((r) => !r?.ranking || r.ranking.source === 'prior' || r.ranking.n < MIN_LIVE_FOR_CURVE);
-}

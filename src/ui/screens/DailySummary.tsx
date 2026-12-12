@@ -10,7 +10,7 @@ import { FlightLog } from '../components/FlightLog';
 import { OverallCurve } from '../components/OverallCurve';
 import { useTween } from '../hooks';
 import { Icon } from '../components/Icon';
-import { isPriorBased, rankTitle } from '../ranks';
+import { rankTitle } from '../ranks';
 
 interface Props {
   /** "#10" or "#10 · replay 2". */
@@ -59,7 +59,6 @@ export function DailySummary({ label, onPlayAgain, lineup, records, streak, maxS
             <Icon name={rank.icon} size={22} className="rank-icon" /> {rank.title}
           </div>
           <p className="rank-blurb">{rank.blurb}</p>
-          {isPriorBased(records) && <p className="score-caption">Based on expected scores until enough players finish today.</p>}
         </Card>
 
         <FlightLog lineup={lineup} records={records} />
