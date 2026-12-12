@@ -33,6 +33,8 @@ export function attachDrag(el: HTMLElement, h: DragHandlers): () => void {
   };
 
   const down = (e: PointerEvent) => {
+    // a mouse has one pointer, so a new press means the old one ended without us hearing about it
+    if (active !== null && e.pointerType === 'mouse') active = null;
     if (active !== null) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     active = e.pointerId;
@@ -65,12 +67,14 @@ export function attachDrag(el: HTMLElement, h: DragHandlers): () => void {
   el.addEventListener('pointermove', move);
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', cancel);
+  el.addEventListener('lostpointercapture', cancel);
   el.addEventListener('contextmenu', noCtx);
   return () => {
     el.removeEventListener('pointerdown', down);
     el.removeEventListener('pointermove', move);
     el.removeEventListener('pointerup', up);
     el.removeEventListener('pointercancel', cancel);
+    el.removeEventListener('lostpointercapture', cancel);
     el.removeEventListener('contextmenu', noCtx);
     el.style.touchAction = prevTouchAction;
   };

@@ -79,7 +79,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
 
   const detach = attachDrag(stage.canvas, {
     onDown(p) {
-      if (!game.canShoot() || !nearBall(p.x, p.y)) return;
+      // a swipe may start while the next ball is still on its way; it fires if the ball is there on release
+      if (game.phase !== 'play' || game.timeLeft <= 0 || !nearBall(p.x, p.y)) return;
       drag.active = true;
       downAt = { x: p.x, y: p.y };
       drag.dx = 0;
@@ -113,7 +114,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
   const stop = startLoop((dt) => {
     time += dt;
     const events = game.step(dt);
-    if (!game.canShoot()) drag.active = false;
+    if (game.phase !== 'play') drag.active = false;
     const cam = makeCam(stage.width, stage.height, camX);
     events.forEach((e, k) => {
       if (e === 'rim') {
