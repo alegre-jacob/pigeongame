@@ -125,6 +125,8 @@ export const SPEED_PER_R = 1.2;
 export const MIN_UP = 0.35;
 /** Max |tan(angle)| honoured. */
 export const MAX_TAN = 2;
+/** Horizontal sensitivity: how far sideways a given swipe-angle error carries the dart (1 = straight projection). */
+export const SIDE_GAIN = 1.3;
 /** Landing is clamped to this radius (mm) so wild throws still stick somewhere on screen. */
 export const LAND_LIMIT = 235;
 
@@ -155,7 +157,7 @@ export function landing(release: Vec, v: Vec, g: Geom): Vec {
   const up = Math.max(1e-6, upSpeed(v, g.H));
   const tan = Math.max(-MAX_TAN, Math.min(MAX_TAN, (v.x / g.H) / up));
   const dist = Math.max(40, release.y - g.cy);
-  const xmm = (release.x + tan * dist - g.cx) / g.s;
+  const xmm = (release.x + SIDE_GAIN * tan * dist - g.cx) / g.s;
   const ymm = ((up / IDEAL_SPEED - 1) / SPEED_PER_R) * DOUBLE_OUT;
   const r = Math.hypot(xmm, ymm);
   const k = r > LAND_LIMIT ? LAND_LIMIT / r : 1;

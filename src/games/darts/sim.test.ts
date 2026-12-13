@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SIDE_GAIN,
   BOARD_R,
   IDEAL_SPEED,
   SEGMENTS,
@@ -104,8 +105,8 @@ describe('swipe throw', () => {
     expect(right.x).toBeGreaterThan(20);
     expect(left.x).toBeLessThan(-20);
     expect(right.x).toBeCloseTo(-left.x, 6);
-    // landing_x = release_x + tan * distance to board-centre row
-    expect(right.x).toBeCloseTo((0.1 * (REL.y - G.cy)) / G.s, 4);
+    // landing_x = release_x + SIDE_GAIN * tan * distance to board-centre row
+    expect(right.x).toBeCloseTo((SIDE_GAIN * 0.1 * (REL.y - G.cy)) / G.s, 4);
     expect(landing({ x: 245, y: 700 }, swipe(IDEAL_SPEED), G).x).toBeCloseTo(50 / G.s, 4);
   });
   it('downward or near-zero swipes are not throws', () => {
