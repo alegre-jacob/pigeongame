@@ -2,12 +2,14 @@ import type { GameContext, GameModule } from '../../core/types';
 import { createStage, startLoop } from '../../core/canvas';
 import { attachDrag } from '../../core/input';
 import { haptic, sfx } from '../../core/audio';
-import { theme } from '../../core/theme';
 import { DARTS_PER_ROUND, ROUNDS, TOTAL_DARTS, genSetup, isThrow, resolveThrow, scorePoint, swipeVelocity } from './sim';
 import type { DartScore, Sample, Vec } from './sim';
 import { BANNER_SECS, CLEAR_SECS, DART_COLORS, END_SECS, LANDED_SECS, THROW_SECS, layout, render, toScreen } from './render';
 import type { Phase, Pop, StuckDart, View } from './render';
 
+const POP_GREEN = '#3DCB6C';
+const POP_RED = '#F2473F';
+const POP_WHITE = '#FFFFFF';
 
 function mount(el: HTMLElement, ctx: GameContext): () => void {
   const stage = createStage(el);
@@ -72,7 +74,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     const L = layout(stage.width, stage.height);
     stuck.push({ p: impact, tilt: setup.tilt[dartIdx], color: DART_COLORS[inRound()], age: 0 });
     const big = sc.ring === 'treble' || sc.ring === 'bull' || sc.ring === 'double';
-    const col = sc.ring === 'bull' ? theme.color.sun : sc.ring === 'treble' ? theme.color.coral : sc.ring === 'double' ? theme.color.teal : sc.ring === 'miss' ? theme.color.sky : theme.color.surface;
+    // bulls green, trebles and doubles red, everything else white
+    const col = sc.ring === 'bull' || sc.ring === 'outer' ? POP_GREEN : sc.ring === 'treble' || sc.ring === 'double' ? POP_RED : POP_WHITE;
     pops.push({ text: sc.pop, color: col, p: toScreen(L, impact), age: 0, big });
     shakeAmp = sc.ring === 'bull' || sc.ring === 'treble' ? 5 : 3;
     shakeT = 0;

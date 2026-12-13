@@ -19,7 +19,7 @@ const polar = (r: number, deg: number): Vec => ({ x: r * Math.sin((deg * Math.PI
 describe('scoring', () => {
   it('bull, outer bull and misses', () => {
     expect(scorePoint({ x: 0, y: 0 }).points).toBe(50);
-    expect(scorePoint({ x: 0, y: 0 }).pop).toBe('BULL 50');
+    expect(scorePoint({ x: 0, y: 0 }).pop).toBe('50');
     expect(scorePoint(polar(6.35, 100)).points).toBe(50);
     expect(scorePoint(polar(6.5, 100)).points).toBe(25);
     expect(scorePoint(polar(15.9, 200)).points).toBe(25);
@@ -28,8 +28,8 @@ describe('scoring', () => {
     expect(scorePoint({ x: 500, y: -300 }).points).toBe(0);
   });
   it('T20, D20 and single 20', () => {
-    expect(scorePoint(polar(103, 0))).toMatchObject({ points: 60, ring: 'treble', pop: 'T20 60' });
-    expect(scorePoint(polar(166, 0))).toMatchObject({ points: 40, ring: 'double', pop: 'D20 40' });
+    expect(scorePoint(polar(103, 0))).toMatchObject({ points: 60, ring: 'treble', pop: '60' });
+    expect(scorePoint(polar(166, 0))).toMatchObject({ points: 40, ring: 'double', pop: '40' });
     expect(scorePoint(polar(60, 0))).toMatchObject({ points: 20, ring: 'single' });
     expect(scorePoint(polar(135, 0))).toMatchObject({ points: 20, ring: 'single' });
   });
@@ -78,7 +78,7 @@ describe('swipe throw', () => {
     const p = landing(REL, swipe(IDEAL_SPEED), G);
     expect(p.x).toBeCloseTo(0, 6);
     expect(p.y).toBeCloseTo(0, 6);
-    expect(scorePoint(resolveThrow(REL, swipe(IDEAL_SPEED), G)).pop).toBe('BULL 50');
+    expect(scorePoint(resolveThrow(REL, swipe(IDEAL_SPEED), G)).pop).toBe('50');
   });
   it('is deterministic', () => {
         const v = swipe(3.1, 0.07);

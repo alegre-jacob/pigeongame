@@ -37,7 +37,7 @@ export interface DartScore {
   segment: number;
   /** Short code: S20, T20, D16, 25, BULL, Miss. */
   code: string;
-  /** Score pop text: "T20 60", "D16 32", "BULL 50", "25", "18", "Miss". */
+  /** Score pop text: just the points ("60", "32", "50", "25", "18"), or "Miss". */
   pop: string;
 }
 
@@ -53,12 +53,12 @@ const EPS = 1e-9;
 /** Standard dartboard scoring. Ring edges are inclusive of the higher-scoring ring. */
 export function scorePoint(p: Vec): DartScore {
   const r = Math.hypot(p.x, p.y);
-  if (r <= BULL_R + EPS) return { points: 50, ring: 'bull', segment: 0, code: 'BULL', pop: 'BULL 50' };
+  if (r <= BULL_R + EPS) return { points: 50, ring: 'bull', segment: 0, code: 'BULL', pop: '50' };
   if (r <= OUTER_BULL_R + EPS) return { points: 25, ring: 'outer', segment: 0, code: '25', pop: '25' };
   if (r > DOUBLE_OUT + EPS) return { points: 0, ring: 'miss', segment: 0, code: 'Miss', pop: 'Miss' };
   const n = SEGMENTS[segmentIndex(p)];
-  if (r >= DOUBLE_IN - EPS) return { points: n * 2, ring: 'double', segment: n, code: `D${n}`, pop: `D${n} ${n * 2}` };
-  if (r >= TREBLE_IN - EPS && r <= TREBLE_OUT + EPS) return { points: n * 3, ring: 'treble', segment: n, code: `T${n}`, pop: `T${n} ${n * 3}` };
+  if (r >= DOUBLE_IN - EPS) return { points: n * 2, ring: 'double', segment: n, code: `D${n}`, pop: String(n * 2) };
+  if (r >= TREBLE_IN - EPS && r <= TREBLE_OUT + EPS) return { points: n * 3, ring: 'treble', segment: n, code: `T${n}`, pop: String(n * 3) };
   return { points: n, ring: 'single', segment: n, code: `S${n}`, pop: String(n) };
 }
 
