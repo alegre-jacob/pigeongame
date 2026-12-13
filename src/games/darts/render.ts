@@ -12,6 +12,10 @@ export const BANNER_SECS = 1.25;
 export const THROW_SECS = 0.5;
 /** Arc gravity, in board radii (world units at depth 1): ~0.3 Rb rise above a bull landing. */
 export const ARC_G = 2;
+/** How quickly the in-flight dart foreshortens as it pitches over the top of the arc. */
+const PITCH_K = 1.6;
+/** Stuck darts arrived nose-down, so they hang tail-up, a bit foreshortened. */
+const STUCK_LEN = 0.8;
 export const LANDED_SECS = 0.55;
 export const CLEAR_SECS = 0.45;
 export const END_SECS = 2.6;
@@ -289,7 +293,7 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
   for (const d of v.stuck) {
     const q = toScreen(L, d.p);
     const wob = 0.16 * Math.exp(-d.age * 7) * Math.sin(d.age * 42);
-    drawDart(ctx, q.x, q.y, sl, d.tilt + wob, d.color, v.stuckAlpha);
+    drawDart(ctx, q.x, q.y, sl * STUCK_LEN, Math.PI + d.tilt * 0.5 + wob, d.color, v.stuckAlpha);
   }
   ctx.restore();
 
@@ -327,9 +331,14 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
     const cur = at(p);
     const a0 = at(Math.max(0, p - 0.03));
     const a1 = at(Math.min(1, p + 0.03));
-    // nose leans with the sideways drift; it never turns sideways, it just foreshortens as it pitches down
-    const lean = Math.max(-0.4, Math.min(0.4, Math.atan2(a1.x - a0.x, Math.abs(a1.y - a0.y) + 1e-3)));
-    const len = L.dl / cur.d;
+    // The dart points along its path: nose up on the way up, nose down on the way down. It pitches
+    // over through pointing straight into the board (seen tail-on, so it foreshortens) rather
+    // than swinging round sideways.
+    const vy0 = w1.y - w0.y - G; // world vertical velocity at release (screen-down +)
+    const u = -(w1.y - w0.y - G * (1 - 2 * p)) / Math.abs(vy0); // 1 at release, 0 at apex, <0 falling
+    const lean = Math.max(-0.5, Math.min(0.5, Math.atan2(a1.x - a0.x, Math.abs(a1.y - a0.y) + 2)));
+    const rot = u >= 0 ? lean : Math.PI - lean;
+    const len = (L.dl / cur.d) * Math.max(0.15, Math.min(1, Math.abs(u) * PITCH_K));
     // soft shadow on the floor/wall below the dart, fading as it flies off
     ctx.save();
     ctx.globalAlpha = 0.16 * (1 - p);
@@ -338,7 +347,7 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
     ctx.ellipse(cur.x, vp.y + w0.y / cur.d + len * 0.9, len * 0.16, len * 0.05, 0, 0, TAU);
     ctx.fill();
     ctx.restore();
-    drawDart(ctx, cur.x, cur.y, len, lean, f.color);
+    drawDart(ctx, cur.x, cur.y, len, rot, f.color);
   }
 
   // pops
