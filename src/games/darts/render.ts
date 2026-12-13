@@ -12,8 +12,10 @@ export const BANNER_SECS = 1.25;
 export const THROW_SECS = 0.5;
 /** Arc gravity, in board radii (world units at depth 1): ~0.3 Rb rise above a bull landing. */
 export const ARC_G = 2;
-/** Shortest the in-flight dart gets (fraction of its length) as it turns over the apex. */
-const MIN_FORESHORTEN = 0.6;
+/** Shortest the in-flight dart is drawn side-on (fraction of its length) near the apex. */
+const MIN_FORESHORTEN = 0.45;
+/** Around the apex (|pitch| below this) the dart points into the board and is drawn tail-on. */
+const TAIL_ON_U = 0.22;
 /** Stuck darts arrived nose-down, so they hang tail-up, a bit foreshortened. */
 const STUCK_LEN = 0.8;
 export const LANDED_SECS = 0.55;
@@ -247,6 +249,35 @@ function drawDartLocal(ctx: CanvasRenderingContext2D, len: number, color: string
 }
 
 /** `tail` = angle (rad) of the tail from straight down; positive swings it to the left. */
+/** Dart seen from directly behind: an X of flights around the barrel end. */
+function drawDartTailOn(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, color: string) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.PI / 4);
+  const lw = Math.max(1.2, Math.min(2.5, size * 0.07));
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = C.ink;
+  ctx.lineJoin = 'round';
+  ctx.fillStyle = C.sun;
+  for (let k = 0; k < 4; k++) {
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.09, 0);
+    ctx.lineTo(-size * 0.07, -size * 0.5);
+    ctx.lineTo(size * 0.07, -size * 0.5);
+    ctx.lineTo(size * 0.09, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.rotate(Math.PI / 2);
+  }
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.14, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawDart(ctx: CanvasRenderingContext2D, x: number, y: number, len: number, tail: number, color: string, alpha = 1) {
   ctx.save();
   ctx.globalAlpha *= alpha;
@@ -331,19 +362,16 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
     const cur = at(p);
     const a0 = at(Math.max(0, p - 0.03));
     const a1 = at(Math.min(1, p + 0.03));
-    // The dart points along its path: nose up on the way up, nose down on the way down. It turns
-    // over smoothly (toward the side it drifts) and only foreshortens a little at the apex, so it
-    // never disappears.
+    // The dart points along its path: nose up on the way up, nose down on the way down. At the
+    // apex it points straight into the board, so it is seen from behind as an X of flights.
     const vy0 = w1.y - w0.y - G; // world vertical velocity at release (screen-down +)
-    const uAt = (q: number) => -(w1.y - w0.y - G * (1 - 2 * q)) / Math.abs(vy0); // 1 at release, 0 at apex, <0 falling
-    const u = uAt(p);
-    const uEnd = Math.min(-0.2, uAt(1));
-    const side = f.to.x >= f.from.x ? 1 : -1;
-    const turn = Math.max(0, Math.min(1, (1 - u) / (1 - uEnd)));
+    const u = -(w1.y - w0.y - G * (1 - 2 * p)) / Math.abs(vy0); // 1 at release, 0 at apex, <0 falling
     const drift = Math.max(-0.35, Math.min(0.35, Math.atan2(a1.x - a0.x, Math.abs(a1.y - a0.y) + 2)));
-    const rot = side * turn * (Math.PI - 0.35) + drift * (1 - 2 * turn);
-    const len = (L.dl / cur.d) * (1 - (1 - MIN_FORESHORTEN) * Math.max(0, 1 - Math.abs(u) * 2));
-    cur.y = Math.max(cur.y, 6 + (u >= 0 ? 0 : len));
+    const full = L.dl / cur.d;
+    const tailOn = Math.abs(u) < TAIL_ON_U;
+    const len = full * Math.max(MIN_FORESHORTEN, Math.min(1, Math.abs(u) * 1.6));
+    const rot = u >= 0 ? drift : Math.PI - drift;
+    cur.y = Math.max(cur.y, 6 + (u >= 0 || tailOn ? full * 0.2 : len));
     // soft shadow on the floor/wall below the dart, fading as it flies off
     ctx.save();
     ctx.globalAlpha = 0.16 * (1 - p);
@@ -352,7 +380,8 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
     ctx.ellipse(cur.x, vp.y + w0.y / cur.d + len * 0.9, len * 0.16, len * 0.05, 0, 0, TAU);
     ctx.fill();
     ctx.restore();
-    drawDart(ctx, cur.x, cur.y, len, rot, f.color);
+    if (tailOn) drawDartTailOn(ctx, cur.x, cur.y, full * 0.42, f.color);
+    else drawDart(ctx, cur.x, cur.y, len, rot, f.color);
   }
 
   // pops
