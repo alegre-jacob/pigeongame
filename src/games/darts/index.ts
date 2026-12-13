@@ -5,7 +5,7 @@ import { haptic, sfx } from '../../core/audio';
 import { theme } from '../../core/theme';
 import { DARTS_PER_ROUND, ROUNDS, TOTAL_DARTS, genSetup, isThrow, resolveThrow, scorePoint, swipeVelocity } from './sim';
 import type { DartScore, Sample, Vec } from './sim';
-import { BANNER_SECS, CLEAR_SECS, DART_COLORS, END_SECS, LANDED_SECS, THROW_SECS, handTip, layout, render, restCenter, toScreen } from './render';
+import { BANNER_SECS, CLEAR_SECS, DART_COLORS, END_SECS, LANDED_SECS, THROW_SECS, layout, render, toScreen } from './render';
 import type { Phase, Pop, StuckDart, View } from './render';
 
 
@@ -33,6 +33,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
 
   // pointer state
   let finger: Vec = { x: 0, y: 0 };
+  let downAt: Vec = { x: 0, y: 0 };
   let samples: Sample[] = [];
   // flight state
   let from: Vec = { x: 0, y: 0 };
@@ -52,8 +53,9 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
 
   const throwDart = (v: Vec) => {
     const L = layout(stage.width, stage.height);
-    impact = resolveThrow(finger, v, { cx: L.cx, cy: L.cy, s: L.s, H: stage.height });
-    from = handTip(L, finger);
+    // the dart never moves before the throw: it always leaves from its resting spot
+    impact = resolveThrow(L.rest, v, { cx: L.cx, cy: L.cy, s: L.s, H: stage.height });
+    from = L.rest;
     to = toScreen(L, impact);
     hint = false;
     setPhase('flying');
@@ -120,10 +122,11 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     onDown(p) {
       // the dart is visible (and grabbable) under the round banner too
       if (phase !== 'ready' && phase !== 'banner') return;
+      // swipe from anywhere below the board; the dart itself stays put
       const L = layout(stage.width, stage.height);
-      const c = restCenter(L);
-      if (Math.hypot(p.x - c.x, p.y - c.y) > Math.max(90, L.dl * 0.8)) return;
+      if (p.y < L.pressMinY) return;
       finger = { x: p.x, y: p.y };
+      downAt = { x: p.x, y: p.y };
       samples = [{ x: p.x, y: p.y, t: p.t }];
       setPhase('aiming');
       pushHud();
@@ -192,8 +195,8 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
     }
 
     let hand: Vec | null = null;
-    if (phase === 'ready' || phase === 'banner' || phase === 'clearing') hand = L.rest;
-    else if (phase === 'aiming') hand = handTip(L, finger);
+    if (phase === 'ready' || phase === 'banner' || phase === 'clearing' || phase === 'aiming') hand = L.rest;
+    const handTilt = phase === 'aiming' ? Math.max(-0.3, Math.min(0.3, (finger.x - downAt.x) / 160)) : 0;
     const bestCode = best && (best as DartScore).points > 0 ? (best as DartScore).code : 'Miss';
 
     const view: View = {
@@ -209,6 +212,7 @@ function mount(el: HTMLElement, ctx: GameContext): () => void {
       shake,
       hand,
       handColor: DART_COLORS[inRound()],
+      handTilt,
       flying: phase === 'flying' ? { p: phaseT / THROW_SECS, from, to, color: DART_COLORS[inRound()] } : null,
       pops,
       end: phase === 'end' ? { total, best: bestCode, trebles } : null,

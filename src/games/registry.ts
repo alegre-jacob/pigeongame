@@ -75,7 +75,7 @@ export const GAMES: GameMeta[] = [
     ready: false,
     higherIsBetter: true,
     emoji: '🎯',
-    howTo: 'Pick up the dart, line it up, then swipe up at the board. Swipe speed sets the height. 9 darts.',
+    howTo: 'Swipe up at the board. Swipe direction sets left/right, swipe speed sets the height. 9 darts.',
     prior: { mean: 170, sd: 60 },
     formatScore: (n) => `${fmt(n)} pts`,
     load: () => import('./darts').then((m) => m.default),

@@ -9,7 +9,9 @@ const TAU = Math.PI * 2;
 
 export type Phase = 'banner' | 'ready' | 'aiming' | 'flying' | 'landed' | 'clearing' | 'end';
 export const BANNER_SECS = 1.25;
-export const THROW_SECS = 0.52;
+export const THROW_SECS = 0.5;
+/** Arc gravity, in board radii (world units at depth 1): ~0.3 Rb rise above a bull landing. */
+export const ARC_G = 2;
 export const LANDED_SECS = 0.55;
 export const CLEAR_SECS = 0.45;
 export const END_SECS = 2.6;
@@ -47,14 +49,6 @@ export function layout(w: number, h: number): Layout {
 export function toScreen(L: Layout, p: Vec): Vec {
   return { x: L.cx + p.x * L.s, y: L.cy - p.y * L.s };
 }
-/** Dart in hand is drawn centred on the pointer; returns its tip. */
-export function handTip(L: Layout, p: Vec): Vec {
-  return { x: p.x, y: p.y - L.dl / 2 };
-}
-/** Centre of the resting dart (pickup target). */
-export function restCenter(L: Layout): Vec {
-  return { x: L.rest.x, y: L.rest.y + L.dl / 2 };
-}
 
 export interface StuckDart {
   /** Board mm. */
@@ -89,6 +83,8 @@ export interface View {
   /** In-hand dart tip (screen) when aiming/ready; null while flying. */
   hand: Vec | null;
   handColor: string;
+  /** Lean (rad) of the resting dart toward the current swipe. */
+  handTilt: number;
   flying: { p: number; from: Vec; to: Vec; color: string } | null;
   pops: Pop[];
   end: EndInfo | null;
@@ -308,39 +304,41 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
   // dart in hand / resting
   if (v.hand && v.phase !== 'end') {
     const bob = v.phase === 'ready' ? Math.sin(v.t * 3) * 3 : 0;
-    const jig = 0;
-    drawDart(ctx, v.hand.x, v.hand.y + bob, L.dl, jig, v.handColor);
+    drawDart(ctx, v.hand.x, v.hand.y + bob, L.dl, v.handTilt, v.handColor);
   }
   if (v.flying) {
     const f = v.flying;
     const p = Math.min(1, f.p);
-    const dist = Math.hypot(f.to.x - f.from.x, f.to.y - f.from.y);
-    const bulge = Math.max(60, dist * 0.4);
-    // lob seen from behind: straight-line travel plus an upward bulge, fast at release and
-    // impact, slow at the apex
+    // Real 3D lob seen from behind the thrower: constant speed into the board (depth 1 -> FAR),
+    // gravity pulls the arc, perspective shrinks the dart. It rises above where it lands, then drops in.
+    const FAR = L.dl / sl;
+    const vp = { x: L.cx, y: L.cy };
+    const G = ARC_G * L.Rb * FAR;
+    const w0 = { x: f.from.x - vp.x, y: f.from.y - vp.y };
+    const w1 = { x: (f.to.x - vp.x) * FAR, y: (f.to.y - vp.y) * FAR };
     const at = (q: number) => {
-      const s = q + (0.5 * Math.sin(TAU * q)) / TAU;
-      return { s, x: f.from.x + (f.to.x - f.from.x) * s, y: f.from.y + (f.to.y - f.from.y) * s - bulge * 4 * s * (1 - s) };
+      const d = 1 + q * (FAR - 1);
+      return {
+        x: vp.x + (w0.x + (w1.x - w0.x) * q) / d,
+        y: vp.y + (w0.y + (w1.y - w0.y) * q - G * q * (1 - q)) / d,
+        d,
+      };
     };
     const cur = at(p);
-    const x = cur.x;
-    const y = cur.y;
-    const len = L.dl + (sl - L.dl) * easeOut(p);
     const a0 = at(Math.max(0, p - 0.03));
     const a1 = at(Math.min(1, p + 0.03));
-    // pitch of the velocity above horizontal; nose may tip at most ~20 degrees below it
-    const hx = a1.x - a0.x;
-    const phi = Math.max(-0.35, Math.atan2(-(a1.y - a0.y), Math.max(Math.abs(hx), 1e-3)));
-    const tail = (hx < 0 ? -1 : 1) * (Math.PI / 2 - phi);
-    // soft ground-shadow smear along the straight line
+    // nose leans with the sideways drift; it never turns sideways, it just foreshortens as it pitches down
+    const lean = Math.max(-0.4, Math.min(0.4, Math.atan2(a1.x - a0.x, Math.abs(a1.y - a0.y) + 1e-3)));
+    const len = L.dl / cur.d;
+    // soft shadow on the floor/wall below the dart, fading as it flies off
     ctx.save();
-    ctx.globalAlpha = 0.18;
+    ctx.globalAlpha = 0.16 * (1 - p);
     ctx.fillStyle = C.ink;
     ctx.beginPath();
-    ctx.ellipse(f.from.x + (f.to.x - f.from.x) * cur.s, f.from.y + (f.to.y - f.from.y) * cur.s + len * 0.9, len * 0.16, len * 0.05, 0, 0, TAU);
+    ctx.ellipse(cur.x, vp.y + w0.y / cur.d + len * 0.9, len * 0.16, len * 0.05, 0, 0, TAU);
     ctx.fill();
     ctx.restore();
-    drawDart(ctx, x, y, len, tail, f.color);
+    drawDart(ctx, cur.x, cur.y, len, lean, f.color);
   }
 
   // pops

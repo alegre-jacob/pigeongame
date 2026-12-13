@@ -69,8 +69,8 @@ export const GAME_INFO: Record<string, GameInfo> = {
   darts: {
     tagline: 'Nine darts, three rounds. Highest total wins.',
     steps: [
-      'Press the dart to pick it up and line it up under your target.',
-      'Swipe up at the board. Swipe direction sets left/right; swipe speed sets the height.',
+      'Swipe up from the bottom of the screen; the dart always throws from the same spot.',
+      'Swipe direction sets left/right; swipe speed sets the height.',
       'No aiming guide: it is all feel, and the same swipe always lands the same.',
     ],
     scoring: 'Total points (max 540)',
