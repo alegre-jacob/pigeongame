@@ -12,8 +12,8 @@ export const BANNER_SECS = 1.25;
 export const THROW_SECS = 0.5;
 /** Arc gravity, in board radii (world units at depth 1): ~0.3 Rb rise above a bull landing. */
 export const ARC_G = 2;
-/** How quickly the in-flight dart foreshortens as it pitches over the top of the arc. */
-const PITCH_K = 1.6;
+/** Shortest the in-flight dart gets (fraction of its length) as it turns over the apex. */
+const MIN_FORESHORTEN = 0.6;
 /** Stuck darts arrived nose-down, so they hang tail-up, a bit foreshortened. */
 const STUCK_LEN = 0.8;
 export const LANDED_SECS = 0.55;
@@ -331,14 +331,19 @@ export function render(ctx: CanvasRenderingContext2D, v: View) {
     const cur = at(p);
     const a0 = at(Math.max(0, p - 0.03));
     const a1 = at(Math.min(1, p + 0.03));
-    // The dart points along its path: nose up on the way up, nose down on the way down. It pitches
-    // over through pointing straight into the board (seen tail-on, so it foreshortens) rather
-    // than swinging round sideways.
+    // The dart points along its path: nose up on the way up, nose down on the way down. It turns
+    // over smoothly (toward the side it drifts) and only foreshortens a little at the apex, so it
+    // never disappears.
     const vy0 = w1.y - w0.y - G; // world vertical velocity at release (screen-down +)
-    const u = -(w1.y - w0.y - G * (1 - 2 * p)) / Math.abs(vy0); // 1 at release, 0 at apex, <0 falling
-    const lean = Math.max(-0.5, Math.min(0.5, Math.atan2(a1.x - a0.x, Math.abs(a1.y - a0.y) + 2)));
-    const rot = u >= 0 ? lean : Math.PI - lean;
-    const len = (L.dl / cur.d) * Math.max(0.15, Math.min(1, Math.abs(u) * PITCH_K));
+    const uAt = (q: number) => -(w1.y - w0.y - G * (1 - 2 * q)) / Math.abs(vy0); // 1 at release, 0 at apex, <0 falling
+    const u = uAt(p);
+    const uEnd = Math.min(-0.2, uAt(1));
+    const side = f.to.x >= f.from.x ? 1 : -1;
+    const turn = Math.max(0, Math.min(1, (1 - u) / (1 - uEnd)));
+    const drift = Math.max(-0.35, Math.min(0.35, Math.atan2(a1.x - a0.x, Math.abs(a1.y - a0.y) + 2)));
+    const rot = side * turn * (Math.PI - 0.35) + drift * (1 - 2 * turn);
+    const len = (L.dl / cur.d) * (1 - (1 - MIN_FORESHORTEN) * Math.max(0, 1 - Math.abs(u) * 2));
+    cur.y = Math.max(cur.y, 6 + (u >= 0 ? 0 : len));
     // soft shadow on the floor/wall below the dart, fading as it flies off
     ctx.save();
     ctx.globalAlpha = 0.16 * (1 - p);
