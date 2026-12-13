@@ -97,7 +97,7 @@ describe('swipe throw', () => {
     expect(Math.hypot(hi.x, hi.y)).toBeLessThanOrEqual(235.001);
     expect(scorePoint(hi).ring).toBe('miss');
     expect(lo.y).toBeLessThan(-100);
-    expect(scorePoint(landing(REL, swipe(0.1), G)).points).toBeLessThanOrEqual(3);
+    expect(landing(REL, swipe(0.1), G).y).toBeLessThan(-130);
   });
   it('swipe angle and release position shift x', () => {
     const right = landing(REL, swipe(IDEAL_SPEED, 0.1), G);

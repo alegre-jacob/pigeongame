@@ -120,7 +120,7 @@ export function swipeVelocity(samples: Sample[], windowMs = VEL_WINDOW, staleMs 
 /** Ideal upward swipe speed, in play-area heights per second (mouse flick ~1.5-3, thumb ~2-4). */
 export const IDEAL_SPEED = 2.5;
 /** Fractional speed change that moves the landing by one board radius (170 mm). */
-export const SPEED_PER_R = 1.2;
+export const SPEED_PER_R = 1.0;
 /** Upward speeds below this (heights/s) are not a throw. */
 export const MIN_UP = 0.35;
 /** Max |tan(angle)| honoured. */
