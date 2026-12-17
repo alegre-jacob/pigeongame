@@ -120,13 +120,13 @@ export function swipeVelocity(samples: Sample[], windowMs = VEL_WINDOW, staleMs 
 /** Ideal upward swipe speed, in play-area heights per second (mouse flick ~1.5-3, thumb ~2-4). */
 export const IDEAL_SPEED = 2.5;
 /** Fractional speed change that moves the landing by one board radius (170 mm). */
-export const SPEED_PER_R = 1.0;
+export const SPEED_PER_R = 1.1;
 /** Upward speeds below this (heights/s) are not a throw. */
 export const MIN_UP = 0.35;
 /** Max |tan(angle)| honoured. */
 export const MAX_TAN = 2;
 /** Horizontal sensitivity: how far sideways a given swipe-angle error carries the dart (1 = straight projection). */
-export const SIDE_GAIN = 1.3;
+export const SIDE_GAIN = 1.2;
 /** Landing is clamped to this radius (mm) so wild throws still stick somewhere on screen. */
 export const LAND_LIMIT = 235;
 
